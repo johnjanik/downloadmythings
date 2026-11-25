@@ -89,7 +89,7 @@ async function runPrintJob() {
   const stored = await storageGet('local', ['printJob']);
   const job = stored.printJob;
   if (!job || !job.orgId) {
-    throw new Error(t('Nothing to print. Start a PDF export from the popup or the browse page.'));
+    throw new Error(t('Nothing to print. Start a PDF export from the panel or the table view.'));
   }
   chrome.storage.local.remove('printJob');
 

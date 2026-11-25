@@ -1,6 +1,6 @@
 // A download button on claude.ai's own pages: on a conversation it saves that
 // conversation, on a project page it saves the whole project. It uses the
-// export options last chosen in the popup.
+// export options last chosen in the panel.
 //
 // The button floats above the page instead of being wired into claude.ai's
 // layout, so a redesign of the site cannot break it. It carries its own
@@ -43,7 +43,7 @@
   function idleTitle(target) {
     return target.kind === 'project'
       ? t('DownloadMyThings: save this project (instructions, knowledge files and chats) as a ZIP')
-      : t('DownloadMyThings: save this conversation. Change the format in the extension popup.');
+      : t('DownloadMyThings: save this conversation. Change the format in the export settings.');
   }
 
   function createIcon() {
