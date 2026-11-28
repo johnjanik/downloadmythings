@@ -61,6 +61,8 @@ Your organization is detected automatically. If you see "Could not find your org
 | Moving chats reports that claude.ai moved nothing, or returns an HTTP error | claude.ai's move call is undocumented and may differ from what the extension sends. Nothing was changed. Please [open an issue](https://github.com/johnjanik/downloadmythings/issues) with the message shown |
 | "claude.ai did not return your limits" | The limits call is undocumented and not every account has it. The rest of the extension is unaffected |
 | A folder is missing in another browser | Folders are kept in the extension on one computer and are not shared |
+| The download button on claude.ai is in the way | Drag it somewhere else; it stays where you leave it. Its × hides it |
+| The download button on claude.ai is gone | Options, then switch on **Show the download button on claude.ai**. **Put the button back in its corner** returns it to the bottom right |
 | Something else | Options, then **attach a diagnostics file**, and [open an issue](https://github.com/johnjanik/downloadmythings/issues). The file holds versions, counts and recent errors, with all IDs removed |
 
 ## Browser differences

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.1] - 2026-11-28
+
+### Changed
+
+- The download button on claude.ai pages no longer has to sit on top of what you are reading. Drag it anywhere in the window and it stays there, in every claude.ai tab and after a restart. It keeps to the corner you parked it in when the window changes size, and cannot be dragged out of view.
+- The button has a small × that hides it. A note says how to bring it back and offers Undo for a few seconds; after that, the switch in Options brings it back.
+- Options shows whether the button is hidden, and has "Put the button back in its corner".
+
 ## [0.4.0] - 2026-11-25
 
 ### Added
