@@ -138,6 +138,18 @@ document.getElementById('showPageButton').addEventListener('change', (e) => {
     showStatus('pageButtonStatus', e.target.checked ? t('The button is on.') : t('The button is off.'), 'success');
   });
 });
+// The button can be hidden from claude.ai itself; keep this switch in step
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.showPageButton) {
+    document.getElementById('showPageButton').checked = changes.showPageButton.newValue !== false;
+  }
+});
+// Forget where the button was dragged to (page-button.js follows at once)
+document.getElementById('resetPageButton').addEventListener('click', () => {
+  chrome.storage.local.remove('pageButtonPosition', () => {
+    showStatus('pageButtonStatus', t('The button is back in the bottom right corner.'), 'success');
+  });
+});
 
 // Language: follow the browser, or one of the translations shipped with the extension
 (function setUpLanguage() {

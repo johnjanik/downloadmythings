@@ -28,6 +28,7 @@ The extension stores these on your computer, in its own browser storage:
 - the organization ID
 - a reference to the sync folder you chose
 - your folders: their names and which chats and projects are in them
+- where you dragged the download button, and whether you hid it
 - if you switch on search inside messages: the text of your conversations, as a search index
 
 Removing the extension removes all of it. Files already saved to your disk are yours and stay where they are.

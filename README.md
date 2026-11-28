@@ -23,7 +23,7 @@ DownloadMyThings is an independent project. It is not affiliated with or endorse
 - **Files and Chats explorer** for a project, with a download button on each row
 - **Works from any tab**: the panel shows the conversation or project open in the current tab, and lets you pick one when there is none
 - **Side panel or popup**: your choice, switched at the bottom of the panel
-- **A download button on claude.ai's own pages**, which you can turn off
+- **A download button on claude.ai's own pages**, which you can drag to wherever it is out of your way, hide with its ×, or turn off
 - **Export tracking** and **model history** on the table view
 
 ## Privacy
