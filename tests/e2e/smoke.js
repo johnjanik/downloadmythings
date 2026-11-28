@@ -735,6 +735,99 @@ const check = (name, ok, detail) => { results.push({ name, ok }); console.log(`$
   }, extId);
   check('a website cannot load browse.html', probe === 'blocked', probe);
 
+  // --- 10b. The download button on claude.ai pages: click, drag, hide, bring back
+  const sitePage = await context.newPage(); watch(sitePage, 'site page');
+  await sitePage.setViewportSize({ width: 1200, height: 800 });
+  await sitePage.goto(`https://claude.ai/chat/${IDS[1]}`);
+  const pageButton = sitePage.locator('#dmt-page-button');
+  await pageButton.waitFor({ timeout: 15000 });
+  const boxOf = async (page) => page.locator('#dmt-page-button').boundingBox();
+  const idle = (page) => page.waitForFunction(() => { const b = document.getElementById('dmt-page-button'); return b && b.dataset.state === 'idle'; }, null, { timeout: 15000 });
+  const stored = (key) => panel.evaluate((name) => new Promise((resolve) => chrome.storage.local.get([name], (r) => resolve(r[name]))), key);
+  const noDownload = (page, action) => Promise.all([page.waitForEvent('download', { timeout: 900 }).then(() => false, () => true), action()]).then(([quiet]) => quiet);
+
+  let box = await boxOf(sitePage);
+  check('the page button starts in the bottom right corner, as two real buttons in one pill',
+    (await pageButton.locator('[data-role="label"]').textContent()) === 'Download chat'
+      && Math.round(box.x + box.width) === 1200 - 20 && Math.round(box.y + box.height) === 800 - 96
+      && (await pageButton.locator('button').count()) === 2 && (await pageButton.locator('[data-role="dismiss"]').getAttribute('aria-label')) === 'Hide this button',
+    JSON.stringify(box));
+  const [pSite] = await Promise.all([sitePage.waitForEvent('download'), pageButton.locator('[data-role="action"]').click()]);
+  check('a click on it still downloads what is open', /^Trip plan/.test(pSite.suggestedFilename()), pSite.suggestedFilename());
+  await idle(sitePage);
+
+  // Drag it to the top left
+  const dragTo = async (page, x, y) => {
+    const from = await boxOf(page);
+    await page.mouse.move(from.x + 40, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 20, from.y + from.height / 2 - 30, { steps: 4 });
+    await page.mouse.move(x, y, { steps: 12 });
+    await page.mouse.up();
+  };
+  const quietDrag = await noDownload(sitePage, () => dragTo(sitePage, 140, 90));
+  box = await boxOf(sitePage);
+  const remembered = await stored('pageButtonPosition');
+  check('dragging moves it without starting a download, and the place is remembered',
+    quietDrag && Math.abs(box.x - 100) < 3 && Math.abs(box.y + box.height / 2 - 90) < 3
+      && remembered.side === 'left' && remembered.edge === 'top' && Math.abs(remembered.x - 100) < 3,
+    `${quietDrag} ${JSON.stringify(box)} ${JSON.stringify(remembered)}`);
+
+  await sitePage.reload();
+  await pageButton.waitFor({ timeout: 15000 });
+  const afterReload = await boxOf(sitePage);
+  await claude.bringToFront();
+  await claude.waitForFunction((x) => { const b = document.getElementById('dmt-page-button'); return b && Math.abs(b.getBoundingClientRect().left - x) < 3; }, remembered.x, { timeout: 5000 });
+  check('it is in the same place after a reload, and in every other claude.ai tab',
+    Math.abs(afterReload.x - box.x) < 2 && Math.abs(afterReload.y - box.y) < 2
+      && (await claude.locator('#dmt-page-button [data-role="label"]').textContent()) === 'Download chat',
+    JSON.stringify(afterReload));
+  await sitePage.bringToFront();
+
+  // Dragged far outside the window, it stops at the edge
+  await dragTo(sitePage, 5000, 5000);
+  box = await boxOf(sitePage);
+  check('it cannot be dragged out of the window', Math.round(box.x + box.width) === 1200 - 6 && Math.round(box.y + box.height) === 800 - 6, JSON.stringify(box));
+  await sitePage.setViewportSize({ width: 700, height: 500 });
+  await sitePage.waitForFunction(() => Math.round(document.getElementById('dmt-page-button').getBoundingClientRect().right) === 700 - 6);
+  box = await boxOf(sitePage);
+  check('and it follows its corner when the window gets smaller', Math.round(box.y + box.height) === 500 - 6, JSON.stringify(box));
+  await sitePage.setViewportSize({ width: 1200, height: 800 });
+  const [pAfterDrag] = await Promise.all([sitePage.waitForEvent('download'), pageButton.locator('[data-role="action"]').click()]);
+  check('after a drag, an ordinary click downloads again', /^Trip plan/.test(pAfterDrag.suggestedFilename()));
+  await idle(sitePage);
+
+  // Hide it with its x, undo, then hide it for good and bring it back from Options
+  await pageButton.locator('[data-role="dismiss"]').click();
+  await sitePage.waitForSelector('#dmt-page-button-note');
+  const hiddenNote = await sitePage.locator('#dmt-page-button-note span').textContent();
+  await claude.waitForFunction(() => !document.getElementById('dmt-page-button'), null, { timeout: 5000 });
+  check('its x hides it in every tab and says how to get it back',
+    (await pageButton.count()) === 0 && (await stored('showPageButton')) === false && /^Download button hidden\. Turn it back on in the extension.s Options\.$/.test(hiddenNote),
+    hiddenNote);
+  await sitePage.locator('#dmt-page-button-note [data-role="undo"]').click();
+  await pageButton.waitFor({ timeout: 5000 });
+  check('Undo brings it straight back, where it was',
+    (await sitePage.locator('#dmt-page-button-note').count()) === 0 && (await stored('showPageButton')) === true
+      && Math.round((await boxOf(sitePage)).x + (await boxOf(sitePage)).width) === 1200 - 6);
+
+  await pageButton.locator('[data-role="dismiss"]').click();
+  await sitePage.waitForFunction(() => !document.getElementById('dmt-page-button'));
+  const buttonOptions = await context.newPage(); watch(buttonOptions, 'options (button)');
+  await buttonOptions.goto(`chrome-extension://${extId}/options.html`);
+  await buttonOptions.waitForFunction(() => document.getElementById('showPageButton').checked === false);
+  await buttonOptions.check('#showPageButton');
+  await buttonOptions.locator('#resetPageButton').click();
+  await buttonOptions.waitForFunction(() => /back in the bottom right corner/.test(document.getElementById('pageButtonStatus').textContent));
+  await sitePage.bringToFront();
+  await pageButton.waitFor({ timeout: 5000 });
+  await sitePage.waitForFunction(() => Math.round(document.getElementById('dmt-page-button').getBoundingClientRect().right) === 1200 - 20, null, { timeout: 5000 });
+  box = await boxOf(sitePage);
+  check('Options shows it was hidden, switches it back on, and can put it back in its corner',
+    Math.round(box.y + box.height) === 800 - 96 && (await stored('pageButtonPosition')) === undefined, JSON.stringify(box));
+  await buttonOptions.close();
+  await sitePage.close();
+
   // --- 11. Changing the account: move chats to a project, delete chats. Both ask first.
   const EXTRA = ['aaaaaaaa-0000-4000-8000-00000000000a', 'aaaaaaaa-0000-4000-8000-00000000000b'];
   list.push(
