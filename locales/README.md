@@ -89,6 +89,8 @@ Most strings explain themselves. These need their setting:
 | Side panel, Popup | The two ways a browser can open the extension |
 | Table view | A full-page table of all conversations |
 | ticked | Selected with a checkbox |
+| Undo | Brings back the download button on claude.ai just after it was hidden |
+| Drag to move it. | The second line of a tooltip on that button |
 
 ## How these were made
 
