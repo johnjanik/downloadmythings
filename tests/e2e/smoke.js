@@ -880,6 +880,80 @@ const check = (name, ok, detail) => { results.push({ name, ok }); console.log(`$
       && !(await manage.locator('#libraryActions').isVisible()));
   await manage.close();
 
+  // --- 12. Languages: chosen in Options, then used by every page and by the button on claude.ai
+  const locale = (code) => JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'locales', `${code}.json`), 'utf8'));
+  const de = locale('de');
+  const ar = locale('ar');
+  const langOptions = await context.newPage(); watch(langOptions, 'options (language)');
+  await langOptions.goto(`chrome-extension://${extId}/options.html`);
+  const languageChoices = await langOptions.evaluate(() => Array.from(document.getElementById('languageSelect').options).map((option) => option.value));
+  const builtIn = await langOptions.evaluate(() => ({
+    locale: chrome.i18n.getMessage('dmtLocale'),
+    sample: chrome.i18n.getMessage(dmtMessageKey('Back up now')),
+    plural: chrome.i18n.getMessage(`${dmtPluralKey('{n} chat', '{n} chats')}_other`),
+    description: chrome.runtime.getManifest().description,
+  }));
+  check('the browser finds the generated messages, and the manifest takes its description from them',
+    builtIn.locale === 'en' && builtIn.sample === 'Back up now' && builtIn.plural === '{n} chats' && /^Download your projects, chats and files/.test(builtIn.description),
+    JSON.stringify(builtIn));
+  check('Options offers "Follow the browser" and every language, and starts in English',
+    languageChoices[0] === 'auto' && languageChoices.length === 36 && ['en', 'de', 'ar', 'apc', 'sa', 'zh_TW'].every((code) => languageChoices.includes(code))
+      && (await langOptions.inputValue('#languageSelect')) === 'auto' && (await langOptions.evaluate(() => document.documentElement.lang)) === 'en',
+    `${languageChoices.length} choices`);
+
+  await langOptions.selectOption('#languageSelect', 'de');
+  await langOptions.waitForFunction(() => document.documentElement.lang === 'de', null, { timeout: 10000 });
+  check('choosing German redraws Options in German',
+    (await langOptions.locator('#saveBtn').textContent()) === de['Save Settings'] && de['Save Settings'] !== 'Save Settings'
+      && (await langOptions.inputValue('#languageSelect')) === 'de' && (await langOptions.evaluate(() => document.documentElement.dir)) === 'ltr',
+    await langOptions.locator('#saveBtn').textContent());
+
+  const langPanel = await context.newPage(); watch(langPanel, 'panel (language)');
+  await langPanel.goto(`chrome-extension://${extId}/panel.html`);
+  await langPanel.waitForFunction(() => document.querySelectorAll('#projectPicker option').length > 1, null, { timeout: 15000 });
+  await langPanel.locator('.tab[data-tab="library"]').click();
+  await langPanel.waitForFunction(() => document.querySelectorAll('#libraryList li').length === 3);
+  const germanPanel = await langPanel.evaluate(() => ({
+    button: document.getElementById('downloadProject').textContent,
+    picker: document.getElementById('projectPicker').options[0].textContent,
+    count: document.getElementById('libraryCount').textContent,
+    placeholder: document.getElementById('librarySearch').placeholder,
+    title: document.getElementById('popOut') ? document.getElementById('refresh').title : '',
+    brand: document.querySelector('.top .title').textContent,
+    // every piece of text written in the page itself, as it now reads
+    texts: (() => { const out = []; const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); while (walker.nextNode()) { const text = walker.currentNode.nodeValue.replace(/\s+/g, ' ').trim(); if (text) out.push(text); } return out; })(),
+  }));
+  const stillEnglish = germanPanel.texts.filter((text) => typeof de[text] === 'string' && de[text] !== text);
+  check('the panel is in German: buttons, placeholders, tooltips and counted phrases',
+    germanPanel.button === de['Download Entire Project'] && germanPanel.picker === de['Choose a project...']
+      && germanPanel.count === de['{n} chat | {n} chats'].other.replace('{n}', '3') && germanPanel.placeholder === de['Search chats by title or project']
+      && germanPanel.title === de['Refresh'] && germanPanel.brand === 'DownloadMyThings',
+    JSON.stringify({ ...germanPanel, texts: undefined }));
+  check('no text in the panel is left in English', stillEnglish.length === 0, stillEnglish.slice(0, 5).join(' | '));
+
+  await langOptions.selectOption('#languageSelect', 'ar');
+  await langOptions.waitForFunction(() => document.documentElement.lang === 'ar', null, { timeout: 10000 });
+  await langPanel.reload();
+  await langPanel.waitForFunction(() => document.querySelectorAll('#projectPicker option').length > 1, null, { timeout: 15000 });
+  await claude.bringToFront();
+  await claude.waitForFunction((label) => { const b = document.querySelector('#dmt-page-button [data-role="label"]'); return b && b.textContent === label; }, ar['Download chat'], { timeout: 8000 });
+  check('Arabic lays the pages out right to left, and the button on claude.ai follows the language too',
+    (await langOptions.evaluate(() => document.documentElement.dir)) === 'rtl' && (await langPanel.evaluate(() => document.documentElement.dir)) === 'rtl'
+      && (await langPanel.locator('#downloadProject').textContent()) === ar['Download Entire Project']
+      && (await claude.locator('#dmt-page-button [data-role="dismiss"]').getAttribute('aria-label')) === ar['Hide this button']);
+
+  await langOptions.bringToFront();
+  await langOptions.selectOption('#languageSelect', 'auto');
+  await langOptions.waitForFunction(() => document.documentElement.lang === 'en', null, { timeout: 10000 });
+  await langPanel.reload();
+  await langPanel.waitForFunction(() => document.querySelectorAll('#projectPicker option').length > 1, null, { timeout: 15000 });
+  check('"Follow the browser" goes back to English and forgets the chosen language',
+    (await langPanel.locator('#downloadProject').textContent()) === 'Download Entire Project' && (await langPanel.evaluate(() => document.documentElement.dir)) === 'ltr'
+      && (await langPanel.evaluate(() => new Promise((resolve) => chrome.storage.local.get(['dmtUiLanguage'], (r) => resolve(r.dmtUiLanguage))))) === undefined
+      && (await langPanel.evaluate(() => localStorage.getItem('dmtUiLanguage'))) === null);
+  await langOptions.close();
+  await langPanel.close();
+
   // Errors this test causes on purpose: refused direct calls (step 5), files
   // the stand-in does not serve (404), and the blocked fetch of an extension
   // page from a website (step 9).
