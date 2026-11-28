@@ -124,7 +124,7 @@
   "{0} extracted-text": "{0} em texto extraído",
   "{0} preview": "{0} em pré-visualização",
   "{0} thumbnail": "{0} em miniatura",
-  "{0} missing": "{0} em falta",
+  "{0} missing": "{0} faltando",
   "{0}: {1}": "{0}: {1}",
   "{0}: nothing to save": "{0}: nada para salvar",
   "{0} written": "gravados: {0}",
@@ -196,7 +196,7 @@
   "Settings saved successfully!": "Configurações salvas!",
   "Please save an Organization ID first": "Primeiro salve um ID da organização",
   "Testing connection...": "Testando a conexão...",
-  "Not signed in. Sign in to claude.ai in this browser and try again.": "Sessão não iniciada. Faça login no claude.ai neste navegador e tente novamente.",
+  "Not signed in. Sign in to claude.ai in this browser and try again.": "Você não fez login. Faça login no claude.ai neste navegador e tente novamente.",
   "Access denied. The Organization ID might be incorrect.": "Acesso negado. O ID da organização pode estar incorreto.",
   "Connection failed: {0}": "Falha na conexão: {0}",
   "Date format saved. Reload the browse page to see the change.": "Formato de data salvo. Recarregue a visão em tabela para ver a mudança.",
@@ -205,7 +205,7 @@
   "The button is on.": "O botão está ativado.",
   "The button is off.": "O botão está desativado.",
   "The button is back in the bottom right corner.": "O botão voltou para o canto inferior direito.",
-  "Follow the browser": "Seguir o navegador",
+  "Follow the browser": "Idioma do navegador",
   "Could not load that language: {0}": "Não foi possível carregar esse idioma: {0}",
   "Download project": "Baixar projeto",
   "Download chat": "Baixar chat",
@@ -254,7 +254,7 @@
   "Delete folder": "Apagar pasta",
   "the project": "o projeto",
   "This changes your account on claude.ai: the chats will belong to that project and follow its instructions and files.": "Isso altera sua conta no claude.ai: os chats passam a pertencer a esse projeto e a seguir as instruções e os arquivos dele.",
-  "This removes them from your account for good. It cannot be undone, here or on claude.ai.": "Isso os remove da sua conta definitivamente. Não é possível desfazer, nem aqui nem no claude.ai.",
+  "This removes them from your account for good. It cannot be undone, here or on claude.ai.": "Isso remove os chats da sua conta para sempre. Não é possível desfazer, nem aqui nem no claude.ai.",
   "Search every message": "Pesquisar em todas as mensagens",
   "Search chats by title or project": "Pesquisar chats por título ou projeto",
   "Select {0}": "Selecionar {0}",
@@ -316,7 +316,7 @@
   "Sync now": "Sincronizar agora",
   "Open folder sync": "Abrir a sincronização com pasta",
   "Backups": "Backups",
-  "Your projects and chats saved as one ZIP in your Downloads folder, now or on a schedule.": "Seus projetos e chats salvos num único ZIP na pasta Downloads, agora ou com agendamento.",
+  "Your projects and chats saved as one ZIP in your Downloads folder, now or on a schedule.": "Seus projetos e chats salvos num único ZIP na pasta Downloads, agora ou de forma agendada.",
   "Back up": "Fazer backup de",
   "Everything: all projects and chats": "Tudo: todos os projetos e chats",
   "Projects I choose": "Projetos que eu escolher",
@@ -371,7 +371,7 @@
   "First problem: {0}.": "Primeiro problema: {0}.",
   "claude.ai still lists the others.": "O claude.ai ainda lista os outros.",
   "None of the chosen projects exist any more. Pick the projects to back up again.": "Nenhum dos projetos escolhidos existe mais. Escolha de novo os projetos para o backup.",
-  "Sync stopped ({0}). What was written stays in the folder, and the next run carries on from there.": "Sincronização interrompida ({0}). O que já foi gravado continua na pasta, e a próxima execução segue daí.",
+  "Sync stopped ({0}). What was written stays in the folder, and the next run carries on from there.": "Sincronização interrompida ({0}). O que já foi gravado fica na pasta, e a próxima execução continua de onde parou.",
   "Synced to \"{0}\": {1}.": "Sincronizado com “{0}” ({1}).",
   "First problem: {0}: {1}": "Primeiro problema: {0}: {1}",
   "Nothing was saved: no chat had anything to export with these settings.": "Nada foi salvo: com essas configurações, nenhum chat tinha o que exportar.",
@@ -385,7 +385,7 @@
   "Automatic backups are off.": "Os backups automáticos estão desativados.",
   "Automatic backups are on: daily, while the browser is open.": "Os backups automáticos estão ativados: diários, enquanto o navegador estiver aberto.",
   "Automatic backups are on: weekly, while the browser is open.": "Os backups automáticos estão ativados: semanais, enquanto o navegador estiver aberto.",
-  "Skipped: not signed in to claude.ai": "Ignorado: sem login no claude.ai",
+  "Skipped: not signed in to claude.ai": "Não realizado: sem login no claude.ai",
   "The toolbar button now opens the side panel.": "O botão da barra de ferramentas agora abre o painel lateral.",
   "The toolbar button now opens a popup.": "O botão da barra de ferramentas agora abre um pop-up.",
   "Cancelling...": "Cancelando...",
@@ -477,9 +477,9 @@
     "other": "{n} arquivos de conhecimento ({0})"
   },
   "{n} attachment missing | {n} attachments missing": {
-    "many": "{n} anexos em falta",
-    "one": "{n} anexo em falta",
-    "other": "{n} anexos em falta"
+    "many": "{n} anexos faltando",
+    "one": "{n} anexo faltando",
+    "other": "{n} anexos faltando"
   },
   "resets in {n} day | resets in {n} days": {
     "many": "reinicia em {n} dias",
@@ -542,14 +542,14 @@
     "other": "Apagar {n} chats"
   },
   "Searching inside {0} of {n} chat. {1} could not be read. | Searching inside {0} of {n} chats. {1} could not be read.": {
-    "many": "Pesquisando dentro de {0} de {n} chats. Não foi possível ler {1}.",
-    "one": "Pesquisando dentro de {0} de {n} chat. Não foi possível ler {1}.",
-    "other": "Pesquisando dentro de {0} de {n} chats. Não foi possível ler {1}."
+    "many": "Pesquisando em {0} de {n} chats. Não foi possível ler {1}.",
+    "one": "Pesquisando em {0} de {n} chat. Não foi possível ler {1}.",
+    "other": "Pesquisando em {0} de {n} chats. Não foi possível ler {1}."
   },
   "Searching inside all {n} chat. | Searching inside all {n} chats.": {
-    "many": "Pesquisando dentro de todos os {n} chats.",
-    "one": "Pesquisando dentro de {n} chat.",
-    "other": "Pesquisando dentro de todos os {n} chats."
+    "many": "Pesquisando em todos os {n} chats.",
+    "one": "Pesquisando em {n} chat.",
+    "other": "Pesquisando em todos os {n} chats."
   },
   "{n} file | {n} files": {
     "many": "{n} arquivos",
