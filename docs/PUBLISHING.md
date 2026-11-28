@@ -100,4 +100,8 @@ Needs a free Partner Center developer account. Upload the Chrome ZIP unchanged; 
 
 ## 8. Translations
 
-The interface is English only. Nothing has been translated yet. The plan is to move every string into `_locales/en/messages.json`, then add languages, after the phase 5 features have settled so the text is translated once.
+The interface is translated into 34 languages besides English (see `locales/`). The build writes `_locales/<language>/messages.json` for each, and the manifest's description comes from there, so the stores show the short description in the visitor's language without further work. The long description and the screenshots are still English only; each store lets you add localized listings by hand.
+
+Two languages, Levantine Arabic and Sanskrit, are kept in `i18n-extra/` instead of `_locales/`, because browsers and stores only expect languages they offer themselves. They are chosen in Options.
+
+The translations are machine-made. Before promoting a language in a store listing, have a native speaker read it.

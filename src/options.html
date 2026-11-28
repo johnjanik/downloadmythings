@@ -104,7 +104,7 @@
       border-color: var(--primary-color);
     }
     .radio-option input {
-      margin-right: 8px;
+      margin-inline-end: 8px;
       vertical-align: middle;
     }
     .radio-option strong {
@@ -134,7 +134,7 @@
     }
     .instructions {
       background: var(--info-bg);
-      border-left: 4px solid var(--primary-color);
+      border-inline-start: 4px solid var(--primary-color);
       padding: 15px;
       margin: 20px 0;
     }
@@ -217,7 +217,7 @@
   <div class="section">
     <h3>Backup &amp; Restore</h3>
     <p>Save the extension's data (model snapshots, export history and preferences) to a file you can restore later. Useful before uninstalling, or to move your data to another browser, device or extension build.</p>
-    <button id="backupBtn" style="margin-right: 8px;">Export Backup</button>
+    <button id="backupBtn" style="margin-inline-end: 8px;">Export Backup</button>
     <button id="restoreBtn">Import Backup</button>
     <input type="file" id="restoreFile" accept="application/json,.json" style="display: none;">
     <div id="backupStatus" class="status"></div>

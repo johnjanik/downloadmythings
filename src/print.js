@@ -111,6 +111,7 @@ async function runPrintJob() {
   if (conversations.length > 1) {
     const nav = document.createElement('nav');
     nav.className = 'contents';
+    nav.dir = 'auto';
     const heading = document.createElement('h1');
     heading.textContent = `Conversations (${conversations.length})`;
     contentsList = document.createElement('ol');
@@ -128,6 +129,7 @@ async function runPrintJob() {
 
     fetched.forEach(({ conv, data, error }, offset) => {
       const article = document.createElement('article');
+      article.dir = 'auto'; // a transcript reads in its own direction, whatever language the interface is in
       article.id = `chat-${i + offset + 1}`;
       const title = (data && data.name) || conv.name || 'Untitled Conversation';
 

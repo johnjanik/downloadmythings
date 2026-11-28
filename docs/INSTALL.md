@@ -63,6 +63,7 @@ Your organization is detected automatically. If you see "Could not find your org
 | A folder is missing in another browser | Folders are kept in the extension on one computer and are not shared |
 | The download button on claude.ai is in the way | Drag it somewhere else; it stays where you leave it. Its × hides it |
 | The download button on claude.ai is gone | Options, then switch on **Show the download button on claude.ai**. **Put the button back in its corner** returns it to the bottom right |
+| The interface is in the wrong language, or a translation reads badly | Options, then **Language**: choose another language, English, or "Follow the browser". Corrections to a translation are welcome as an issue or a pull request |
 | Something else | Options, then **attach a diagnostics file**, and [open an issue](https://github.com/johnjanik/downloadmythings/issues). The file holds versions, counts and recent errors, with all IDs removed |
 
 ## Browser differences

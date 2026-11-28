@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.5.0] - 2026-11-28
+
+### Added
+
+- **35 languages.** The interface follows the browser's language, and a new **Language** setting in Options chooses another one or goes back to English. Arabic, Levantine Arabic, Persian and Hebrew are laid out right to left. Counted phrases use each language's own plural forms.
+- `locales/` holds one translation file per language, keyed by the English text, with a guide for translators. `npm run i18n` reports how complete each one is.
+
+### Changed
+
+- Every piece of interface text is now looked up through `t()` and `tn()`; the build extracts the strings from the source and writes the browser's locale files.
+- Some sentences were reworded so they can be translated whole. Summaries that used "(s)" now count properly.
+- Styles use logical properties, so pages mirror correctly in right-to-left languages. A printed transcript keeps its own text direction.
+
+### Notes
+
+- The translations were made by machine and most have not been checked by a native speaker.
+- Exported content (transcripts, manifests, file names, and the prompts for Claude) stays in English.
+
 ## [0.4.1] - 2026-11-28
 
 ### Changed
