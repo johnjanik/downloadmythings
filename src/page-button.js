@@ -91,14 +91,14 @@ function dmtButtonPositionFromRect(rect, viewport) {
   }
 
   function idleLabel(target) {
-    return target.kind === 'project' ? 'Download project' : 'Download chat';
+    return target.kind === 'project' ? t('Download project') : t('Download chat');
   }
 
   function idleTitle(target) {
     var what = target.kind === 'project'
-      ? 'DownloadMyThings: save this project (instructions, knowledge files and chats) as a ZIP.'
-      : 'DownloadMyThings: save this conversation. Change the format in the export settings.';
-    return what + '\nDrag to move it.';
+      ? t('DownloadMyThings: save this project (instructions, knowledge files and chats) as a ZIP.')
+      : t('DownloadMyThings: save this conversation. Change the format in the export settings.');
+    return what + '\n' + t('Drag to move it.');
   }
 
   function createIcon() {
@@ -195,8 +195,8 @@ function dmtButtonPositionFromRect(rect, viewport) {
 
     var dismiss = plainButton('dismiss');
     dismiss.textContent = '\u00d7';
-    dismiss.title = 'Hide this button';
-    dismiss.setAttribute('aria-label', 'Hide this button');
+    dismiss.title = t('Hide this button');
+    dismiss.setAttribute('aria-label', t('Hide this button'));
     dismiss.style.padding = '7px 11px 9px 5px';
     dismiss.style.borderRadius = '0 999px 999px 0';
     dismiss.style.fontSize = '15px';
@@ -327,9 +327,9 @@ function dmtButtonPositionFromRect(rect, viewport) {
     note.setAttribute('role', 'status');
 
     var text = document.createElement('span');
-    text.textContent = 'Download button hidden. Turn it back on in the extension\u2019s Options.';
+    text.textContent = t('Download button hidden. Turn it back on in the extension\u2019s Options.');
     var undo = plainButton('undo');
-    undo.textContent = 'Undo';
+    undo.textContent = t('Undo');
     undo.style.padding = '2px 8px';
     undo.style.color = '#9ED6C2';
     undo.style.fontWeight = '600';
@@ -375,10 +375,10 @@ function dmtButtonPositionFromRect(rect, viewport) {
     if (target.kind === 'conversation') {
       if (options.format === 'pdf') {
         await startPrintJob({ orgId: orgId, conversations: [{ uuid: target.id, name: '' }], options: options });
-        return 'Opened the print view';
+        return t('Opened the print view');
       }
       var saved = await exportConversationToFile(orgId, target.id, options);
-      return 'Saved ' + saved.filename;
+      return t('Saved {0}', saved.filename);
     }
 
     // A project ZIP holds files, so the print-to-PDF format falls back to Markdown
@@ -387,20 +387,20 @@ function dmtButtonPositionFromRect(rect, viewport) {
     var project = lists[0].find(function (item) { return item.uuid === target.id; })
       || await getProject(orgId, target.id);
     var result = await exportProjectsToZip(orgId, [project], lists[1], projectOptions);
-    return 'Saved ' + result.filename + ' (' + describeProjectExport(result.summary) + ')';
+    return t('Saved {0} ({1})', result.filename, describeProjectExport(result.summary));
   }
 
   async function onClick() {
     var target = pageTarget();
     if (busy || !target) return;
     busy = true;
-    flash('working', 'Downloading...', 'DownloadMyThings is working');
+    flash('working', t('Downloading...'), t('DownloadMyThings is working'));
     try {
       var message = await exportTarget(target);
-      flash('done', 'Saved', message, 2500);
+      flash('done', t('Saved'), message, 2500);
     } catch (error) {
       console.warn('DownloadMyThings:', error);
-      flash('error', 'Failed', 'DownloadMyThings: ' + error.message, 6000);
+      flash('error', t('Failed'), 'DownloadMyThings: ' + error.message, 6000);
     } finally {
       busy = false;
     }
@@ -421,10 +421,17 @@ function dmtButtonPositionFromRect(rect, viewport) {
   chrome.storage.local.get(['showPageButton', 'pageButtonPosition'], function (result) {
     enabled = !result || result.showPageButton !== false;
     position = dmtButtonPosition(result && result.pageButtonPosition);
-    refresh();
+    // The language chosen in Options, if any, before the button is first drawn
+    dmtLoadLanguage().then(refresh);
   });
   chrome.storage.onChanged.addListener(function (changes, area) {
     if (area !== 'local' || !isAlive()) return;
+    if (changes[DMT_LANGUAGE_KEY]) {
+      dmtLoadLanguage().then(function () {
+        if (!busy) hide(); // drawn again in the new language
+        refresh();
+      });
+    }
     if (changes.pageButtonPosition && !drag) {
       // Moved in another tab, or put back in its corner from Options
       position = dmtButtonPosition(changes.pageButtonPosition.newValue);

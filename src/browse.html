@@ -81,7 +81,7 @@
       display: none;
       position: absolute;
       top: 100%;
-      left: 0;
+      inset-inline-start: 0;
       background: var(--bg-card);
       border: 1px solid var(--border-color);
       border-radius: 8px;
@@ -142,7 +142,7 @@
       display: none;
       position: absolute;
       top: -1px;
-      left: 100%;
+      inset-inline-start: 100%;
       background: var(--bg-card);
       border: 1px solid var(--border-color);
       border-radius: 8px;
@@ -189,7 +189,7 @@
 
     .search-box .clear-btn {
       position: absolute;
-      right: 10px;
+      inset-inline-end: 10px;
       top: 50%;
       transform: translateY(-50%);
       background: none;
@@ -280,8 +280,8 @@
 
     th {
       padding: 15px;
-      padding-right: 25px;
-      text-align: left;
+      padding-inline-end: 25px;
+      text-align: start;
       font-weight: 600;
       color: var(--text-secondary);
       font-size: 13px;
@@ -301,7 +301,7 @@
     th.sorted-desc::after {
       content: '';
       position: absolute;
-      right: 10px;
+      inset-inline-end: 10px;
       top: 50%;
       transform: translateY(-50%);
       width: 0;
@@ -319,7 +319,7 @@
     }
 
     .sort-indicator {
-      margin-left: 5px;
+      margin-inline-start: 5px;
       color: var(--primary-color);
       font-size: 14px;
       font-weight: normal;
@@ -327,7 +327,7 @@
 
     .sort-indicator sub {
       font-size: 10px;
-      margin-left: 1px;
+      margin-inline-start: 1px;
     }
 
     th.sortable {
@@ -428,7 +428,7 @@
       display: none;
       position: absolute;
       top: calc(100% + 4px);
-      right: 0;
+      inset-inline-end: 0;
       background: var(--bg-card);
       border: 1px solid var(--border-color);
       border-radius: 8px;
@@ -503,7 +503,7 @@
     }
 
     .model-bounced {
-      margin-left: 4px;
+      margin-inline-start: 4px;
       font-size: 12px;
       color: var(--badge-default);
     }
@@ -526,7 +526,7 @@
 
     .checkbox-col {
       width: 50px;
-      text-align: right;
+      text-align: end;
       padding: 15px 25px !important;
       vertical-align: middle;
     }
@@ -710,7 +710,7 @@
             <input type="file" id="restoreFileBrowse" accept="application/json,.json" style="display: none;">
           </div>
         </div>
-        <h1>DownloadMyThings</h1>
+        <h1 translate="no">DownloadMyThings</h1>
         <div class="view-switch" role="tablist">
           <button class="view-tab active" data-view="conversations" role="tab">Conversations</button>
           <button class="view-tab" data-view="projects" role="tab">Projects</button>
@@ -923,7 +923,7 @@
     }
     .view-switch {
       display: inline-flex;
-      margin-left: 16px;
+      margin-inline-start: 16px;
       border: 1px solid var(--border-color);
       border-radius: 6px;
       overflow: hidden;
@@ -937,7 +937,7 @@
       cursor: pointer;
     }
     .view-tab + .view-tab {
-      border-left: 1px solid var(--border-color);
+      border-inline-start: 1px solid var(--border-color);
     }
     .view-tab.active {
       background: var(--primary-color);
@@ -966,6 +966,7 @@
   <!-- Official source: https://github.com/Stuk/jszip -->
   <!-- Website: https://stuk.github.io/jszip/ -->
   <script src="vendor/jszip.min.js"></script>
+  <script src="lib/i18n.js"></script>
   <script src="lib/utils.js"></script>
   <script src="lib/store.js"></script>
   <script src="lib/api.js"></script>

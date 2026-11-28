@@ -26,6 +26,17 @@ DownloadMyThings is an independent project. It is not affiliated with or endorse
 - **A download button on claude.ai's own pages**, which you can drag to wherever it is out of your way, hide with its ×, or turn off
 - **Export tracking** and **model history** on the table view
 
+## Languages
+
+The interface comes in 35 languages. It follows your browser's language where there is a translation, and **Options, Language** lets you choose another, or go back to English.
+
+English, العربية (Arabic), العربية الشامية (Levantine Arabic), Azərbaycan dili, Български, Dansk, Deutsch, Ελληνικά, Español, فارسی, Suomi, Français, ગુજરાતી, עברית, हिन्दी, Magyar, Հայերեն, Italiano, 日本語, ქართული, 한국어, Lietuvių, Latviešu, Norsk bokmål, Nederlands, Polski, Português, Русский, संस्कृतम्, Српски, Svenska, தமிழ், Türkçe, 简体中文, 繁體中文.
+
+- Arabic, Levantine Arabic, Persian and Hebrew are laid out right to left.
+- Levantine Arabic and Sanskrit are not languages a browser offers for its own interface, so they are never picked automatically: choose them in Options.
+- The translations were made by machine and most have not been checked by a native speaker. Corrections are welcome; [locales/README.md](locales/README.md) explains the files.
+- What you export stays as it is: transcripts, manifests and file names are not translated.
+
 ## Privacy
 
 - Your conversations are read from your own signed-in claude.ai session and saved straight to your Downloads folder.
@@ -141,10 +152,13 @@ src/                 the extension, one copy for every browser
   lib/manage.js      moving and deleting chats, checked against a fresh list
   lib/search.js      the index behind search inside messages
   lib/store.js       extension storage helpers
+  lib/i18n.js        translations: t() and tn(), the language chosen in Options, right-to-left
   lib/utils.js       Markdown and text conversion, artifacts, model names, backup, diagnostics
   vendor/            JSZip 3.10.1 and marked 18.3.0, byte for byte from npm
 scripts/manifest.mjs the manifest for each browser, generated from one definition
 scripts/build.mjs    copies src/ into dist/chrome and dist/firefox and writes each manifest
+scripts/i18n.mjs     finds every English string in src/, checks the translations, writes the locale files
+locales/             one translation file per language, keyed by the English text
 tests/               unit tests (Vitest) and an end-to-end smoke test
 ```
 
@@ -153,8 +167,11 @@ tests/               unit tests (Vitest) and an end-to-end smoke test
 | `npm run build` | Build `dist/chrome` and `dist/firefox` |
 | `npm run package` | Build and also write a release ZIP for each browser |
 | `npm run check` | Syntax, missing-file and remote-resource checks |
+| `npm run i18n` | How complete each translation is; `-- --check de` checks one language in full |
 | `npm test` | Unit tests |
 | `npm run test:e2e` | Loads the built Chrome extension in Chromium against a stand-in for claude.ai. Needs Playwright; see the note at the top of `tests/e2e/smoke.js` |
+
+Interface text is written in English where it is used: `t('Saved {0}', name)` and `tn('{n} chat', '{n} chats', count)` in scripts, plain text in the HTML pages. The first argument must be a plain string literal, because the build finds the strings by reading the source.
 
 The version lives in `package.json` only. Files in `src/lib/` and `src/content.js` can be injected into a tab more than once, so they must not declare anything with `const`, `let` or `class` at the top level; a test enforces this.
 
@@ -173,7 +190,8 @@ The extension relies on claude.ai's internal web API, which is undocumented and 
 - Folders live in the extension on one computer. They do not appear in claude.ai's own sidebar and are not shared between browsers.
 - Claude Code sessions and Cowork tasks are not exported.
 - Automatic backups need the browser to be open.
-- The interface is in English only.
+- The translations are machine-made and largely unreviewed. A string that is missing in a language is shown in English.
+- Exported files are not translated, and neither are the prompts the extension offers for Claude and Claude Code.
 - Markdown and plain text exports contain only the currently selected branch.
 - The Firefox build is checked with Mozilla's linter but has not been run in Firefox.
 
