@@ -50,6 +50,8 @@ Most strings explain themselves. These need their setting:
 | --- | --- |
 | Export | A tab name, and a button on each row: "export this" |
 | Library | A tab name: the list of every chat in the account |
+| Open conversation | A heading over the conversation that is open in the current tab. It describes; it is not a command |
+| Open project | Stands in for the name of the project that is open in the current tab. Also a description, not a command |
 | Chats, Files, Folders, Projects, Conversations | Headings over lists of those things |
 | Project | A column heading and a card title |
 | Folder | A label before a dropdown of the user's folders |
