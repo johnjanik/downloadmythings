@@ -102,7 +102,7 @@
   "Other chats {0} of {1}": "Diğer sohbetler: {0}/{1}",
   "Could not reach claude.ai ({0})": "claude.ai sitesine ulaşılamadı ({0})",
   "claude.ai returned HTTP {0}": "claude.ai, HTTP {0} yanıtı verdi",
-  "Not a claude.ai address": "claude.ai adresi değil",
+  "Not a claude.ai address": "Bu bir claude.ai adresi değil",
   "claude.ai returned an empty file": "claude.ai boş bir dosya gönderdi",
   "claude.ai returned a web page instead of the file": "claude.ai dosya yerine bir web sayfası gönderdi",
   "Could not read the file": "Dosya okunamadı",
@@ -164,7 +164,7 @@
   "Test Connection": "Bağlantıyı test et",
   "Language": "Dil",
   "DownloadMyThings follows your browser's language where it has a translation. You can choose another one here.": "DownloadMyThings, çevirisi varsa tarayıcınızın dilini kullanır. Buradan başka bir dil seçebilirsiniz.",
-  "The translations were made by machine and most have not been checked by a native speaker. If something reads wrong, please open an issue on GitHub.": "Çeviriler makineyle yapıldı ve çoğu, o dili ana dili olarak konuşan biri tarafından kontrol edilmedi. Yanlış görünen bir şey varsa lütfen GitHub’da sorun bildirin.",
+  "The translations were made by machine and most have not been checked by a native speaker. If something reads wrong, please open an issue on GitHub.": "Çeviriler makineyle yapıldı ve çoğunu o dili ana dili olarak konuşan biri kontrol etmedi. Yanlış görünen bir şey varsa lütfen GitHub’da sorun bildirin.",
   "Backup & Restore": "Yedekleme ve geri yükleme",
   "Save the extension's data (model snapshots, export history and preferences) to a file you can restore later. Useful before uninstalling, or to move your data to another browser, device or extension build.": "Uzantının verilerini (model anlık görüntüleri, dışa aktarma geçmişi ve tercihler) daha sonra geri yükleyebileceğiniz bir dosyaya kaydedin. Uzantıyı kaldırmadan önce veya verilerinizi başka bir tarayıcıya, cihaza ya da uzantı sürümüne taşırken işe yarar.",
   "Date & Time Format": "Tarih ve saat biçimi",
@@ -177,7 +177,7 @@
   "24-hour": "24 saatlik",
   "Model Display": "Model gösterimi",
   "Which model name to show in the browse view's Model column. Bounced chats (where the model has changed) get a small \"*\" marker either way, and the tooltip shows the other model.": "Göz atma görünümündeki Model sütununda hangi model adının gösterileceği. Yeni modele geçirilen sohbetler (modeli değişenler) her iki durumda da küçük bir “*” işareti alır; ipucunda diğer model görünür.",
-  "The model that first ran the conversation (first-seen). Preserves the original even after the chat gets bounced to a newer model.": "Sohbeti ilk çalıştıran model (ilk görülen). Sohbet daha yeni bir modele geçirilse bile özgün modeli korur.",
+  "The model that first ran the conversation (first-seen). Preserves the original even after the chat gets bounced to a newer model.": "Sohbetin ilk kullandığı model (ilk görülen). Sohbet daha yeni bir modele geçirilse bile özgün modeli korur.",
   "Current": "Geçerli",
   "The model the conversation uses right now. Reflects what will run if you reopen the chat.": "Sohbetin şu anda kullandığı model. Sohbeti yeniden açarsanız hangi modelin çalışacağını gösterir.",
   "Download Button on claude.ai": "claude.ai sitesindeki indirme düğmesi",
@@ -185,11 +185,11 @@
   "Show the download button on claude.ai": "İndirme düğmesini claude.ai sitesinde göster",
   "Put the button back in its corner": "Düğmeyi köşesine geri koy",
   "Contact & Diagnostics": "İletişim ve tanılama",
-  "Found a bug or have feedback?": "Bir hata mı buldunuz, yoksa bir öneriniz mi var?",
+  "Found a bug or have feedback?": "Hata mı buldunuz? Geri bildiriminiz mi var?",
   "Open an issue on GitHub": "GitHub’da sorun bildir",
   "When you report a bug, a diagnostics file helps. It holds extension and browser details, stored counts and recent errors, with all IDs removed.": "Hata bildirirken bir tanılama dosyası işe yarar. Uzantı ve tarayıcı bilgilerini, saklanan kayıt sayılarını ve son hataları içerir; tüm kimlikler çıkarılmıştır.",
   "Download a diagnostics file": "Tanılama dosyası indir",
-  "Free and open source under the MIT licence. It began as a fork of Claude Exporter:": "MIT lisansı altında ücretsiz ve açık kaynaklıdır. Claude Exporter projesinin bir çatalı olarak başladı:",
+  "Free and open source under the MIT licence. It began as a fork of Claude Exporter:": "MIT lisansı altında ücretsiz ve açık kaynaklıdır. Claude Exporter projesinden türetilerek başladı:",
   "Organization ID loaded from saved settings": "Kuruluş kimliği kayıtlı ayarlardan yüklendi",
   "Please enter an Organization ID": "Lütfen bir kuruluş kimliği girin",
   "Invalid Organization ID format. It should be a UUID like: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx": "Kuruluş kimliği biçimi geçersiz. Şunun gibi bir UUID olmalı: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
@@ -284,7 +284,7 @@
   "Same as the project name": "Proje adıyla aynı",
   "Saved as name.zip, name_files.zip or name_chats.zip": "name.zip, name_files.zip veya name_chats.zip olarak kaydedilir",
   "File format": "Dosya biçimi",
-  "Native (keep the original file)": "Kendi biçimi (özgün dosyayı koru)",
+  "Native (keep the original file)": "Özgün biçim (dosyayı olduğu gibi koru)",
   "Markdown (save text as .md)": "Markdown (metni .md olarak kaydet)",
   "Chat format": "Sohbet biçimi",
   "Markdown (.md)": "Markdown (.md)",
@@ -305,7 +305,7 @@
   "Get the originals from Claude": "Özgün dosyaları Claude’dan alın",
   "Paste it into a new chat inside this project on claude.ai. Claude needs code execution and file creation switched on in its settings.": "Bunu claude.ai sitesinde bu projenin içindeki yeni bir sohbete yapıştırın. Claude’un ayarlarında kod yürütme ve dosya oluşturma açık olmalıdır.",
   "Files": "Dosyalar",
-  "What is filling this project": "Bu projeyi ne dolduruyor",
+  "What is filling this project": "Bu projeyi neler dolduruyor",
   "Your Claude limits": "Claude limitleriniz",
   "Refresh limits": "Limitleri yenile",
   "Export everything": "Her şeyi dışa aktar",
@@ -330,7 +330,7 @@
   "Weekly": "Haftalık",
   "Automatic backups run while the browser is open, in a tab that closes itself when done.": "Otomatik yedeklemeler tarayıcı açıkken, iş bitince kendiliğinden kapanan bir sekmede çalışır.",
   "Search inside messages too": "Mesajların içinde de ara",
-  "This reads every chat once and keeps the text on this computer.": "Bu, her sohbeti bir kez okur ve metni bu bilgisayarda saklar.",
+  "This reads every chat once and keeps the text on this computer.": "Bu işlem her sohbeti bir kez okur ve metni bu bilgisayarda saklar.",
   "Show folder": "Gösterilecek klasör",
   "Folders": "Klasörler",
   "Group chats and projects your own way. Folders are kept on this computer. Nothing changes on claude.ai.": "Sohbetleri ve projeleri dilediğiniz gibi gruplayın. Klasörler bu bilgisayarda tutulur. claude.ai sitesinde hiçbir şey değişmez.",
@@ -561,11 +561,11 @@
     "other": "{0} kaydedildi: {n} sohbet"
   },
   "{n} conversation loaded, {0} failed. Choose \"Save as PDF\" as the destination. | {n} conversations loaded, {0} failed. Choose \"Save as PDF\" as the destination.": {
-    "one": "{n} sohbet yüklendi, {0} başarısız. Hedef olarak “PDF olarak kaydet” seçeneğini belirleyin.",
-    "other": "{n} sohbet yüklendi, {0} başarısız. Hedef olarak “PDF olarak kaydet” seçeneğini belirleyin."
+    "one": "{n} sohbet yüklendi, {0} başarısız. Hedef kısmında “PDF olarak kaydet” seçeneğini seçin.",
+    "other": "{n} sohbet yüklendi, {0} başarısız. Hedef kısmında “PDF olarak kaydet” seçeneğini seçin."
   },
   "{n} conversation ready. Choose \"Save as PDF\" as the destination. | {n} conversations ready. Choose \"Save as PDF\" as the destination.": {
-    "one": "{n} sohbet hazır. Hedef olarak “PDF olarak kaydet” seçeneğini belirleyin.",
-    "other": "{n} sohbet hazır. Hedef olarak “PDF olarak kaydet” seçeneğini belirleyin."
+    "one": "{n} sohbet hazır. Hedef kısmında “PDF olarak kaydet” seçeneğini seçin.",
+    "other": "{n} sohbet hazır. Hedef kısmında “PDF olarak kaydet” seçeneğini seçin."
   }
 }
