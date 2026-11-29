@@ -164,7 +164,7 @@
   "Test Connection": "آزمایش اتصال",
   "Language": "زبان",
   "DownloadMyThings follows your browser's language where it has a translation. You can choose another one here.": "DownloadMyThings اگر ترجمهٔ زبان مرورگرتان را داشته باشد، همان را به کار می‌برد. اینجا می‌توانید زبان دیگری انتخاب کنید.",
-  "The translations were made by machine and most have not been checked by a native speaker. If something reads wrong, please open an issue on GitHub.": "ترجمه‌ها ماشینی هستند و بیشترشان را هنوز کسی که زبان مادری‌اش باشد بازبینی نکرده است. اگر جایی نادرست به نظر می‌رسد، لطفاً در GitHub مشکل را ثبت کنید.",
+  "The translations were made by machine and most have not been checked by a native speaker. If something reads wrong, please open an issue on GitHub.": "ترجمه‌ها ماشینی هستند و بیشترشان را هنوز کسی که این زبان، زبان مادری‌اش باشد بازبینی نکرده است. اگر جایی نادرست به نظر می‌رسد، لطفاً در GitHub مشکل را ثبت کنید.",
   "Backup & Restore": "پشتیبان‌گیری و بازیابی",
   "Save the extension's data (model snapshots, export history and preferences) to a file you can restore later. Useful before uninstalling, or to move your data to another browser, device or extension build.": "داده‌های افزونه (سوابق مدل، تاریخچهٔ خروجی و ترجیحات) را در فایلی ذخیره کنید که بعداً بتوانید بازیابی‌اش کنید. پیش از حذف افزونه، یا برای انتقال داده‌ها به مرورگر، دستگاه یا نسخهٔ دیگری از افزونه به کار می‌آید.",
   "Date & Time Format": "قالب تاریخ و زمان",
@@ -181,7 +181,7 @@
   "Current": "فعلی",
   "The model the conversation uses right now. Reflects what will run if you reopen the chat.": "مدلی که گفتگو همین حالا از آن استفاده می‌کند. نشان می‌دهد اگر چت را دوباره باز کنید چه مدلی اجرا می‌شود.",
   "Download Button on claude.ai": "دکمهٔ دانلود در claude.ai",
-  "A small button on conversation and project pages that saves what is open, using the export settings last chosen in the panel. Drag it to wherever it is out of your way; it stays there. Its × hides it, and this switch brings it back.": "دکمه‌ای کوچک در صفحه‌های گفتگو و پروژه که هرچه را باز است، با آخرین تنظیمات خروجی انتخاب‌شده در پانل ذخیره می‌کند. آن را به هر جایی بکشید که مزاحمتان نباشد؛ همان‌جا می‌ماند. با × پنهان می‌شود و این کلید آن را برمی‌گرداند.",
+  "A small button on conversation and project pages that saves what is open, using the export settings last chosen in the panel. Drag it to wherever it is out of your way; it stays there. Its × hides it, and this switch brings it back.": "دکمه‌ای کوچک در صفحه‌های گفتگو و پروژه که هر چیزی را که باز است، با آخرین تنظیمات خروجی انتخاب‌شده در پانل ذخیره می‌کند. آن را به هر جایی بکشید که مزاحمتان نباشد؛ همان‌جا می‌ماند. با × پنهان می‌شود و این کلید آن را برمی‌گرداند.",
   "Show the download button on claude.ai": "نمایش دکمهٔ دانلود در claude.ai",
   "Put the button back in its corner": "برگرداندن دکمه به گوشهٔ خودش",
   "Contact & Diagnostics": "تماس و عیب‌یابی",
@@ -290,7 +290,7 @@
   "Markdown (.md)": "Markdown (.md)‎",
   "JSON (everything, all branches)": "JSON (همه‌چیز، همهٔ شاخه‌ها)",
   "Plain text (.txt)": "متن ساده (‎.txt)",
-  "PDF (print, single chats only)": "PDF (چاپ، فقط تک‌چت)",
+  "PDF (print, single chats only)": "PDF (چاپ، فقط برای یک چت)",
   "Only chats updated between": "فقط چت‌های به‌روزشده در این بازه",
   "From": "از",
   "To": "تا",
@@ -306,7 +306,7 @@
   "Paste it into a new chat inside this project on claude.ai. Claude needs code execution and file creation switched on in its settings.": "آن را در یک چت جدید در همین پروژه در claude.ai جای‌گذاری کنید. اجرای کد و ساخت فایل باید در تنظیمات Claude روشن باشد.",
   "Files": "فایل‌ها",
   "What is filling this project": "چه چیزی این پروژه را پر کرده است",
-  "Your Claude limits": "محدودیت‌های Claude شما",
+  "Your Claude limits": "محدودیت‌های شما در Claude",
   "Refresh limits": "تازه‌سازی محدودیت‌ها",
   "Export everything": "خروجی از همه‌چیز",
   "Your whole account: every project with its instructions, files and chats, and every other chat. Large accounts are saved as several ZIP files.": "کل حساب شما: همهٔ پروژه‌ها با دستورالعمل‌ها، فایل‌ها و چت‌هایشان، و همهٔ چت‌های دیگر. حساب‌های بزرگ در چند فایل ZIP ذخیره می‌شوند.",
@@ -469,8 +469,8 @@
     "other": "بازنشانی: {n} روز دیگر"
   },
   "Success! Found {n} conversation. | Success! Found {n} conversations.": {
-    "one": "موفق بود! {n} گفتگو پیدا شد.",
-    "other": "موفق بود! {n} گفتگو پیدا شد."
+    "one": "اتصال برقرار شد! {n} گفتگو پیدا شد.",
+    "other": "اتصال برقرار شد! {n} گفتگو پیدا شد."
   },
   "About {0} tokens of text in {n} file, largest first. | About {0} tokens of text in {n} files, largest first.": {
     "one": "حدود {0} توکن متن در {n} فایل؛ بزرگ‌ترین‌ها اول.",
