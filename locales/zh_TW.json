@@ -225,7 +225,7 @@
   "claude.ai returned no limits for this account.": "claude.ai 未回傳這個帳號的用量限制。",
   "claude.ai did not return your limits: {0}": "claude.ai 未回傳你的用量限制：{0}",
   "About {0} tokens": "約 {0} 個 token",
-  "{0}% of a 200k window": "佔 200k 上下文視窗的 {0}%",
+  "{0}% of a 200k window": "200k 上下文視窗的 {0}%",
   "Counting files": "正在計算檔案數",
   "This project has no knowledge files.": "這個專案沒有知識庫檔案。",
   "claude.ai gives no size for {0} of them.": "其中 {0} 個檔案，claude.ai 未提供大小。",
@@ -336,7 +336,7 @@
   "Group chats and projects your own way. Folders are kept on this computer. Nothing changes on claude.ai.": "依自己的方式為聊天和專案分組。資料夾只存在這台電腦上，不會變更 claude.ai 上的任何內容。",
   "New folder name": "新資料夾名稱",
   "Add folder": "新增資料夾",
-  "To file chats, tick them below and choose a folder. A project is filed from its card on the Export tab.": "要將聊天歸入資料夾，請在下方勾選後選擇資料夾。專案則是在「匯出」分頁的專案卡片上歸類。",
+  "To file chats, tick them below and choose a folder. A project is filed from its card on the Export tab.": "要將聊天放入資料夾，請在下方勾選後選擇資料夾。專案則要從「匯出」分頁的專案卡片放入。",
   "Select all shown": "全選目前顯示的聊天",
   "Do something with the selected chats": "對所選聊天執行動作",
   "Save a copy first (ZIP)": "先儲存一份副本（ZIP）",
@@ -499,7 +499,7 @@
     "other": "已將 {n} 個聊天移至「{0}」。"
   },
   "Moved {0} of {n} chat to \"{1}\". claude.ai left the others where they were. | Moved {0} of {n} chats to \"{1}\". claude.ai left the others where they were.": {
-    "other": "已將 {n} 個聊天中的 {0} 個移至「{1}」。其餘的 claude.ai 沒有移動。"
+    "other": "已將 {n} 個聊天中的 {0} 個移至「{1}」。claude.ai 沒有移動其餘的聊天。"
   },
   "{0} of {n} chat could not be saved, so nothing was deleted. | {0} of {n} chats could not be saved, so nothing was deleted.": {
     "other": "{n} 個聊天中有 {0} 個無法儲存，因此沒有刪除任何內容。"
