@@ -239,3 +239,15 @@ select optgroup {
   background-color: var(--control-bg);
   color: var(--text-primary);
 }
+
+/* Capitals and wide letter-spacing are habits of Latin, Greek and Cyrillic
+   type. Spacing pulls joined and syllabic scripts apart, and Georgian capitals
+   need a font few people have. The page's language is set by lib/i18n.js. */
+:lang(ar) *, :lang(apc) *, :lang(fa) *, :lang(he) *,
+:lang(hi) *, :lang(sa) *, :lang(gu) *, :lang(ta) *,
+:lang(ja) *, :lang(ko) *, :lang(zh) * {
+  letter-spacing: 0 !important;
+}
+:lang(ka) * {
+  text-transform: none !important;
+}

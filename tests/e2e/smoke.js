@@ -926,7 +926,7 @@ const check = (name, ok, detail) => { results.push({ name, ok }); console.log(`$
   const stillEnglish = germanPanel.texts.filter((text) => typeof de[text] === 'string' && de[text] !== text);
   check('the panel is in German: buttons, placeholders, tooltips and counted phrases',
     germanPanel.button === de['Download Entire Project'] && germanPanel.picker === de['Choose a project...']
-      && germanPanel.count === de['{n} chat | {n} chats'].other.replace('{n}', '3') && germanPanel.placeholder === de['Search chats by title or project']
+      && germanPanel.count === de['{n} chat | {n} chats'].other.replace('{n}', '3') && germanPanel.placeholder === de['Search every message'] // search inside messages was switched on earlier in this test
       && germanPanel.title === de['Refresh'] && germanPanel.brand === 'DownloadMyThings',
     JSON.stringify({ ...germanPanel, texts: undefined }));
   check('no text in the panel is left in English', stillEnglish.length === 0, stillEnglish.slice(0, 5).join(' | '));
