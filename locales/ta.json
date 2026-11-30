@@ -192,7 +192,7 @@
   "Free and open source under the MIT licence. It began as a fork of Claude Exporter:": "MIT உரிமத்தின் கீழ் இலவசமாகக் கிடைக்கும் திறந்த மூலநிரல் மென்பொருள். இது Claude Exporter-இன் கிளையாக (fork) தொடங்கியது:",
   "Organization ID loaded from saved settings": "சேமித்த அமைப்புகளிலிருந்து நிறுவன ஐடி ஏற்றப்பட்டது",
   "Please enter an Organization ID": "நிறுவன ஐடியை உள்ளிடவும்",
-  "Invalid Organization ID format. It should be a UUID like: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx": "நிறுவன ஐடியின் வடிவம் தவறு. அது இது போன்ற UUID ஆக இருக்க வேண்டும்: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+  "Invalid Organization ID format. It should be a UUID like: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx": "நிறுவன ஐடியின் வடிவம் தவறு. இதுபோன்ற ஒரு UUID ஆக இருக்க வேண்டும்: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
   "Settings saved successfully!": "அமைப்புகள் சேமிக்கப்பட்டன!",
   "Please save an Organization ID first": "முதலில் ஒரு நிறுவன ஐடியைச் சேமிக்கவும்",
   "Testing connection...": "இணைப்பைச் சோதிக்கிறது...",
