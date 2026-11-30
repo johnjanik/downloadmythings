@@ -75,6 +75,7 @@ Most strings explain themselves. These need their setting:
 | {0} original, {0} pdf-rendition, {0} extracted-text, {0} preview, {0} thumbnail, {0} missing | Parts of a list such as "5 knowledge files (2 original, 1 extracted-text, 1 preview, 1 missing)": how many files were saved as the original, as a PDF rendition, as extracted text only, as a preview image, as a thumbnail, or not at all |
 | {0} written, {0} unchanged, {0} renamed, {0} failed | Parts of a list such as "12 written, 1043 unchanged": files after a folder sync |
 | {0} and {1} in {2} | "12 projects and 840 other chats in 2 ZIP files" |
+| {n} ZIP file, {n} ZIP files | Used only as the last part of that sentence, so several languages put it in the case that follows "in". If it is ever needed on its own, give it a string of its own |
 | {0}; {1} | Joins that sentence to "3 problems, see manifest.json" |
 | {0}: {1} | "2 projects: 7 knowledge files, 12 chats" |
 | {0}: nothing to save | "1 project: nothing to save" |
