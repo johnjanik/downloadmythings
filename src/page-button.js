@@ -71,7 +71,7 @@ function dmtButtonPositionFromRect(rect, viewport) {
   var BUTTON_ID = 'dmt-page-button';
   var NOTE_ID = 'dmt-page-button-note';
   var FONT = '600 13px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif';
-  var DEFAULT_OPTIONS = { format: 'markdown', includeMetadata: true };
+  var DEFAULT_OPTIONS = { format: 'markdown', includeMetadata: true, extractArtifacts: true };
   var enabled = true;
   var busy = false;
   var position = dmtButtonPosition(null);
@@ -87,10 +87,13 @@ function dmtButtonPositionFromRect(rect, viewport) {
     if (chat) return { kind: 'conversation', id: chat[1] };
     var project = location.pathname.match(/^\/project\/([0-9a-f-]{36})/i);
     if (project) return { kind: 'project', id: project[1] };
+    var session = location.pathname.match(/^\/code\/(session_[A-Za-z0-9]+)/);
+    if (session) return { kind: 'code-session', id: session[1] };
     return null;
   }
 
   function idleLabel(target) {
+    if (target.kind === 'code-session') return t('Download session');
     return target.kind === 'project' ? t('Download project') : t('Download chat');
   }
 
@@ -371,6 +374,8 @@ function dmtButtonPositionFromRect(rect, viewport) {
     var orgId = await detectOrgId();
     var stored = await storageGet('local', ['exportOptions']);
     var options = stored.exportOptions || DEFAULT_OPTIONS;
+    // Settings stored before artifacts were saved by default carry "off", which nobody chose (see panel.js)
+    if (options.artifactFilesRule !== 2) options = Object.assign({}, options, { extractArtifacts: true });
 
     if (target.kind === 'conversation') {
       if (options.format === 'pdf') {
@@ -379,6 +384,12 @@ function dmtButtonPositionFromRect(rect, viewport) {
       }
       var saved = await exportConversationToFile(orgId, target.id, options);
       return t('Saved {0}', saved.filename);
+    }
+
+    if (target.kind === 'code-session') {
+      var codeOptions = Object.assign({}, options, { format: options.format === 'pdf' ? 'markdown' : options.format });
+      var session = await exportCodeSessionToFile(orgId, target.id, codeOptions);
+      return t('Saved {0}', session.filename);
     }
 
     // A project ZIP holds files, so the print-to-PDF format falls back to Markdown

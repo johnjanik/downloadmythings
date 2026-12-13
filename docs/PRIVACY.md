@@ -6,7 +6,8 @@ DownloadMyThings is a browser extension that saves your own projects, chats and 
 
 When you use it, the extension reads from your signed-in claude.ai session, in your browser:
 
-- your conversations, projects, project instructions, knowledge files and uploads, and account memory when claude.ai returns it
+- your conversations, projects, project instructions, knowledge files and uploads, the files Claude made in them, and account memory when claude.ai returns it
+- your Claude Code sessions on claude.ai: their titles, their messages and tool calls, and the files Claude sent you from them
 - your usage against your plan's limits, to show it in the panel
 - your organization ID, which claude.ai's addresses require
 

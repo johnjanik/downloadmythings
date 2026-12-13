@@ -220,7 +220,7 @@ describe('attachments in a bulk ZIP', () => {
 
   it('reports no name when the conversation added nothing', () => {
     const plan = planBulkConversation(conversation({ withArtifact: false }), { uuid: 'c-1', name: 'Trip plan' }, { includeChats: false, includeAttachments: true }, new Set());
-    expect(plan).toEqual({ name: null, entries: [] });
+    expect(plan).toEqual({ name: null, entries: [], artifactRecords: [] });
   });
 
   it('places attachments to match the artifact layout', () => {

@@ -63,6 +63,8 @@ function account() {
     ],
     replies: { 'c-1': 'first answer', 'c-2': 'second answer' },
     broken: new Set(),
+    sessions: [],          // Claude Code sessions
+    sessionEvents: {},     // their events, by session ID
   };
   const requested = [];
   const json = (body) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
@@ -73,6 +75,9 @@ function account() {
     if (pathname === '/api/organizations/org-1/projects/p-1/docs') return json(state.docs);
     if (pathname === '/api/organizations/org-1/projects/p-1/files') return json(state.files);
     if (pathname === '/api/organizations/org-1/files/f-1/contents') return new Response('%PDF-1.7', { headers: { 'content-type': 'application/pdf' } });
+    if (pathname === '/v1/sessions') return json({ data: state.sessions, has_more: false });
+    const events = pathname.match(/^\/v1\/sessions\/([^/]+)\/events$/);
+    if (events) return json({ data: state.sessionEvents[events[1]] || [], has_more: false });
     const chat = pathname.match(/chat_conversations\/(c-\d)$/);
     if (chat && !state.broken.has(chat[1])) {
       const conv = state.conversations.find((item) => item.uuid === chat[1]);
@@ -205,6 +210,34 @@ describe('syncAccountToFolder', () => {
 
     expect(result.counts).toMatchObject({ written: 1, unchanged: 4 });
     expect(folder.visible()).toContain('Chats/Loose ends.md');
+  });
+
+  it('keeps Claude Code sessions up to date too, each in its own folder', async () => {
+    const claude = account();
+    const folder = memoryFolder();
+    claude.state.sessions = [{ id: 'session_01', title: 'Fix the login bug', updated_at: '2026-05-01T00:00:00Z' }];
+    claude.state.sessionEvents.session_01 = [
+      { type: 'user', uuid: 'e1', message: { content: 'Fix it' } },
+      { type: 'assistant', uuid: 'e2', message: { id: 'm1', content: [{ type: 'tool_use', id: 't1', name: 'Write', input: { file_path: '/home/user/app/fix.js', content: 'fixed' } }] } },
+    ];
+    const first = await finish(claude.run(folder, { extractArtifacts: true }));
+    expect(first.counts.failed).toBe(0);
+    expect(folder.visible().filter((path) => path.startsWith('Code/'))).toEqual([
+      'Code/Fix the login bug/Fix the login bug.md',
+      'Code/Fix the login bug/artifacts.json',
+      'Code/Fix the login bug/files/fix.js',
+    ]);
+    expect(folder.read('Code/Fix the login bug/files/fix.js')).toBe('fixed');
+
+    // Nothing changed: the session is not read again
+    await finish(claude.run(folder, { extractArtifacts: true }));
+    expect(claude.requested.filter((path) => path.endsWith('/events'))).toEqual([]);
+    expect(folder.writes.filter((path) => path.startsWith('Code/'))).toEqual([]);
+
+    // The session went on: it is written again, in the folder it already has, even under a new title
+    claude.state.sessions = [{ id: 'session_01', title: 'Fix the login bug for good', updated_at: '2026-05-02T00:00:00Z' }];
+    await finish(claude.run(folder, { extractArtifacts: true }));
+    expect(folder.writes).toContain('Code/Fix the login bug/Fix the login bug.md');
   });
 
   it('records a conversation it could not read and picks it up on the next run', async () => {

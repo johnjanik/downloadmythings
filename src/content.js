@@ -55,7 +55,10 @@
       case 'listProjectFiles':
         return reply(sendResponse, listProjectFiles(request.orgId, request.projectId).then((files) => ({ files })));
       case 'getFileBlob':
-        return reply(sendResponse, apiGetBlob(request.path).then(blobToDataUrl).then((dataUrl) => ({ dataUrl })));
+        return reply(sendResponse, apiGetBlob(request.path, request.code && isCodePath(request.path) ? codeHeaders(request.orgId) : undefined)
+          .then(blobToDataUrl).then((dataUrl) => ({ dataUrl })));
+      case 'codeGet':
+        return reply(sendResponse, codeGet(request.orgId, request.path).then((body) => ({ body })));
       case 'getConversation':
         return reply(sendResponse, getConversation(request.orgId, request.conversationId).then((conversation) => ({ conversation })));
       case 'getUsage':

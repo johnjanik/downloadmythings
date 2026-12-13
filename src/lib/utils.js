@@ -594,54 +594,434 @@ function convertArtifactFormat(content, language, baseFilename, format) {
   }
 }
 
-// Extract all artifacts from a conversation into separate files
-function extractArtifactFiles(data, artifactFormat = 'original') {
-  const artifactFiles = [];
-  const usedFilenames = new Set();
+// ============================================================================
+// Everything a conversation produced as files
+// ============================================================================
+//
+// A conversation can hold three kinds of file:
+//   - artifacts written inline as <antArtifact> tags (older chats)
+//   - artifacts made with the `artifacts` tool: created, then changed by
+//     "update" (replace one passage) and "rewrite" (replace everything)
+//   - files Claude made in its sandbox with its file tools (create_file,
+//     str_replace, ...), some of which it hands over from
+//     /mnt/user-data/outputs/
+//
+// The functions here read all three out of the conversation itself, on every
+// branch, and give each artifact and file its final content. Bytes that exist
+// only in the sandbox (a .docx built by a script, say) are fetched separately:
+// see attachSandboxFiles in files.js.
 
-  // Get only the current branch messages
-  const branchMessages = getCurrentBranch(data);
+var DMT_SANDBOX_OUTPUTS = '/mnt/user-data/outputs/';
 
-  for (const message of branchMessages) {
-    const artifacts = extractArtifactsFromMessage(message);
+// "application/vnd.ant.code" + "python" -> { language: 'python', type: 'code' }
+function artifactKind(mimeType, language) {
+  switch (mimeType) {
+    case 'text/html': return { language: 'html', type: 'code' };
+    case 'text/markdown': return { language: 'markdown', type: 'document' };
+    case 'text/css': return { language: 'css', type: 'code' };
+    case 'application/vnd.ant.mermaid': return { language: 'mermaid', type: 'document' };
+    case 'application/vnd.ant.react': return { language: 'jsx', type: 'code' };
+    case 'image/svg+xml': return { language: 'svg', type: 'code' };
+    case 'application/vnd.ant.code': return { language: language || 'txt', type: 'code' };
+    default:
+      if (language) return { language, type: isProgrammingLanguage(language) ? 'code' : 'document' };
+      return { language: 'txt', type: 'document' };
+  }
+}
 
-    for (const artifact of artifacts) {
-      // Generate filename from title and language
-      let baseFilename = artifact.title || 'artifact';
-      // Sanitize filename (remove invalid characters)
-      baseFilename = baseFilename.replace(/[<>:"/\\|?*]/g, '_');
-
-      // Convert artifact based on selected format
-      const converted = convertArtifactFormat(
-        artifact.content,
-        artifact.language,
-        baseFilename,
-        artifactFormat
-      );
-
-      let filename = converted.filename;
-
-      // Handle duplicate filenames
-      let counter = 1;
-      const extensionMatch = filename.match(/(\.[^.]+)$/);
-      const extension = extensionMatch ? extensionMatch[1] : '';
-      const nameWithoutExt = extension ? filename.slice(0, -extension.length) : filename;
-
-      while (usedFilenames.has(filename)) {
-        filename = `${nameWithoutExt}_${counter}${extension}`;
-        counter++;
+// What a tool call shows in the chat, when claude.ai attaches it: { filename, language, code }
+function toolDisplayContent(block) {
+  const display = block && block.display_content;
+  if (!display) return null;
+  if (display.type === 'code_block' && typeof display.code === 'string') {
+    return { filename: display.filename || '', language: display.language || '', code: display.code };
+  }
+  if (display.type === 'json_block' && typeof display.json_block === 'string') {
+    try {
+      const parsed = JSON.parse(display.json_block);
+      if (parsed && typeof parsed.code === 'string') {
+        return { filename: parsed.filename || '', language: parsed.language || '', code: parsed.code };
       }
+    } catch (error) {
+      // not JSON after all
+    }
+  }
+  return null;
+}
 
-      usedFilenames.add(filename);
+// Paths under /mnt/user-data/outputs/ named anywhere in a piece of text,
+// including "computer:///mnt/..." links
+function sandboxOutputPaths(text) {
+  const paths = [];
+  const pattern = /\/mnt\/user-data\/outputs\/[^\s"'`<>()\[\]{}|\\]+/g;
+  let match;
+  while ((match = pattern.exec(String(text || ''))) !== null) {
+    let path = match[0].replace(/[.,;:!?]+$/, '');
+    try {
+      path = decodeURIComponent(path);
+    } catch (error) {
+      // a literal % in a file name
+    }
+    if (path.length > DMT_SANDBOX_OUTPUTS.length && !path.endsWith('/')) paths.push(path);
+  }
+  return paths;
+}
 
-      artifactFiles.push({
-        filename: filename,
-        content: converted.content
+function emptyArtifactState() {
+  return { artifacts: new Map(), files: new Map(), outputs: new Set() };
+}
+
+// Apply one message to the state its parent left behind. The parent's state is
+// never changed: a message that adds nothing shares it, any other gets a copy.
+function applyMessageToArtifactState(message, parentState) {
+  let state = parentState;
+  const own = () => {
+    if (state === parentState) {
+      state = { artifacts: new Map(parentState.artifacts), files: new Map(parentState.files), outputs: new Set(parentState.outputs) };
+    }
+    return state;
+  };
+  const noteOutputs = (text) => {
+    for (const path of sandboxOutputPaths(text)) {
+      if (!state.outputs.has(path)) own().outputs.add(path);
+    }
+  };
+  const setArtifact = (key, artifact) => {
+    own().artifacts.delete(key); // a rewrite moves the artifact to where it was last touched
+    state.artifacts.set(key, artifact);
+  };
+
+  const readText = (text) => {
+    for (const artifact of extractArtifactsFromText(text)) {
+      setArtifact(artifact.identifier || artifact.title, artifact);
+    }
+    noteOutputs(text);
+  };
+
+  const readToolUse = (block, position) => {
+    const input = block.input && typeof block.input === 'object' ? block.input : {};
+    const shown = toolDisplayContent(block);
+
+    if (block.name === 'artifacts') {
+      // Without an id there is no telling a new version from a new artifact: keep each one
+      const key = input.id || input.title || `${message.uuid || ''}#${position}`;
+      const existing = state.artifacts.get(key);
+      const command = input.command || (typeof input.content === 'string' ? 'create' : (shown ? 'create' : ''));
+      if (command === 'update') {
+        if (!existing) return; // an update to an artifact this conversation never showed
+        const found = typeof input.old_str === 'string' && input.old_str.length > 0 && existing.content.includes(input.old_str);
+        setArtifact(key, found
+          ? { ...existing, content: existing.content.replace(input.old_str, () => String(input.new_str || '')) }
+          : { ...existing, incomplete: true });
+        return;
+      }
+      const content = typeof input.content === 'string' ? input.content : (shown ? shown.code : null);
+      if (content === null) return;
+      const kind = artifactKind(input.type || (existing && existing.mimeType), input.language || (shown && shown.language) || (existing && existing.language));
+      const shownTitle = shown && shown.filename ? shown.filename.split('/').pop().replace(/\.[^.]+$/, '') : '';
+      setArtifact(key, {
+        identifier: input.id || null,
+        title: input.title || (existing && existing.title) || shownTitle || 'Untitled',
+        mimeType: input.type || (existing && existing.mimeType) || null,
+        language: kind.language,
+        type: kind.type,
+        content: content.trim(),
+        incomplete: false
+      });
+      return;
+    }
+
+    if (block.name === 'present_files') {
+      for (const path of Array.isArray(input.filepaths) ? input.filepaths : []) {
+        if (typeof path === 'string' && !state.outputs.has(path)) own().outputs.add(path);
+      }
+      return;
+    }
+
+    // File tools: create_file, str_replace, and the editor tool with a `command`
+    const path = typeof input.path === 'string' ? input.path : (typeof input.file_path === 'string' ? input.file_path : '');
+    if (path) {
+      const existing = state.files.get(path);
+      const wholeText = typeof input.file_text === 'string' ? input.file_text : (typeof input.content === 'string' && block.name === 'create_file' ? input.content : null);
+      if (block.name === 'create_file' || input.command === 'create' || wholeText !== null) {
+        const text = wholeText !== null ? wholeText : (shown ? shown.code : null);
+        if (text !== null) own().files.set(path, { path, content: text, incomplete: false });
+      } else if (typeof input.old_str === 'string' && existing) {
+        own().files.set(path, existing.content.includes(input.old_str) && input.old_str.length > 0
+          ? { ...existing, content: existing.content.replace(input.old_str, () => String(input.new_str || '')) }
+          : { ...existing, incomplete: true });
+      } else if (input.command === 'insert' && existing && Number.isFinite(input.insert_line)) {
+        const lines = existing.content.split('\n');
+        lines.splice(Math.max(0, Math.min(lines.length, input.insert_line)), 0, String(input.new_str || input.insert_text || ''));
+        own().files.set(path, { ...existing, content: lines.join('\n') });
+      }
+    } else if (shown && shown.filename && block.name === 'create_file') {
+      own().files.set(shown.filename, { path: shown.filename, content: shown.code, incomplete: false });
+    }
+
+    // A command line that writes into the outputs folder names a file to fetch
+    if (typeof input.command === 'string' && input.command.includes(DMT_SANDBOX_OUTPUTS)) noteOutputs(input.command);
+  };
+
+  const readToolResult = (block) => {
+    const items = Array.isArray(block.content) ? block.content : [];
+    for (const item of items) {
+      if (!item) continue;
+      if (item.type === 'local_resource' && typeof item.file_path === 'string') {
+        if (!state.outputs.has(item.file_path)) own().outputs.add(item.file_path);
+      } else if (typeof item.text === 'string' && item.text.includes(DMT_SANDBOX_OUTPUTS)) {
+        noteOutputs(item.text);
+      }
+    }
+  };
+
+  if (Array.isArray(message.content)) {
+    for (let position = 0; position < message.content.length; position++) {
+      const block = message.content[position];
+      if (!block) continue;
+      if (block.type === 'tool_use') readToolUse(block, position);
+      else if (block.type === 'tool_result') readToolResult(block);
+      else if (typeof block.text === 'string') readText(block.text);
+    }
+  } else if (typeof message.text === 'string') {
+    readText(message.text); // the oldest conversations carry plain text only
+  }
+  return state;
+}
+
+// Every artifact and sandbox file in a conversation, each in its final state.
+// What the branch on screen holds comes first; anything that exists only on
+// another branch, or differs there, follows with `otherBranch: true`.
+//   artifacts: [{ identifier, title, language, type, content, incomplete, otherBranch }]
+//   files:     [{ path, content, incomplete, otherBranch }]   content is null
+//              for a file in the outputs folder whose text the conversation
+//              never shows (it has to be fetched from the sandbox)
+function findConversationArtifacts(data) {
+  const messages = (data && Array.isArray(data.chat_messages)) ? data.chat_messages : [];
+  const byId = new Map();
+  for (const message of messages) {
+    if (message && message.uuid) byId.set(message.uuid, message);
+  }
+  const children = new Map();
+  const roots = [];
+  for (const message of messages) {
+    if (!message) continue;
+    const parent = message.parent_message_uuid;
+    if (parent && byId.has(parent) && parent !== message.uuid) {
+      if (!children.has(parent)) children.set(parent, []);
+      children.get(parent).push(message);
+    } else {
+      roots.push(message);
+    }
+  }
+
+  // Walk the tree without recursion: a long chat is a deep tree
+  const leaves = [];
+  const stack = roots.map((message) => ({ message, parentState: emptyArtifactState() })).reverse();
+  const seen = new Set();
+  while (stack.length > 0) {
+    const { message, parentState } = stack.pop();
+    if (seen.has(message)) continue;
+    seen.add(message);
+    const state = applyMessageToArtifactState(message, parentState);
+    const replies = (message.uuid && children.get(message.uuid)) || [];
+    if (replies.length === 0) leaves.push({ message, state });
+    for (let i = replies.length - 1; i >= 0; i--) stack.push({ message: replies[i], parentState: state });
+  }
+
+  // The branch being shown first, then the others in the order they appear
+  const shown = leaves.findIndex((leaf) => leaf.message.uuid && leaf.message.uuid === (data && data.current_leaf_message_uuid));
+  if (shown > 0) leaves.unshift(leaves.splice(shown, 1)[0]);
+
+  const artifacts = [];
+  const files = [];
+  const seenArtifacts = new Set();
+  const seenFiles = new Set();
+  const outputs = new Set();
+  leaves.forEach((leaf, index) => {
+    for (const [key, artifact] of leaf.state.artifacts) {
+      const mark = `${key}\u0000${artifact.content}`;
+      if (seenArtifacts.has(mark)) continue;
+      seenArtifacts.add(mark);
+      artifacts.push({ ...artifact, otherBranch: index > 0 });
+    }
+    for (const [path, file] of leaf.state.files) {
+      const mark = `${path}\u0000${file.content}`;
+      if (seenFiles.has(mark)) continue;
+      seenFiles.add(mark);
+      files.push({ ...file, otherBranch: index > 0 });
+    }
+    for (const path of leaf.state.outputs) outputs.add(path);
+  });
+
+  // A file made in the working folder and then copied to outputs is one file:
+  // keep the copy Claude handed over
+  const outputNames = new Set([...outputs].map((path) => path.split('/').pop()));
+  const kept = files.filter((file) => file.path.startsWith(DMT_SANDBOX_OUTPUTS) || !outputNames.has(file.path.split('/').pop()));
+  const known = new Set(kept.map((file) => file.path));
+  for (const path of outputs) {
+    if (known.has(path)) continue;
+    // Claude wrote it elsewhere and copied it: its text is known, its bytes may still differ
+    const twin = files.find((file) => !file.otherBranch && file.path.split('/').pop() === path.split('/').pop());
+    kept.push({ path, content: twin ? twin.content : null, incomplete: twin ? twin.incomplete : false, otherBranch: false });
+  }
+  return { artifacts, files: kept, stored: findStoredAssistantFiles(messages) };
+}
+
+// Files Claude made that claude.ai stores under an ID of their own:
+//   message      a file attached to one of Claude's replies
+//   sent         a file Claude sent with its file-sending tool
+//   tool-image   an image one of Claude's tools returned (a chart it drew, say)
+// Returns [{ fileUuid, name, source, file }]; `file` is shaped like an API file
+// entry, for fileDownloadCandidates.
+function findStoredAssistantFiles(messages) {
+  const stored = [];
+  const seen = new Set();
+  const add = (fileUuid, name, source, file) => {
+    if (typeof fileUuid !== 'string' || !fileUuid || seen.has(fileUuid)) return;
+    seen.add(fileUuid);
+    stored.push({ fileUuid, name: name || '', source, file });
+  };
+  for (const message of messages || []) {
+    if (!message) continue;
+    if (message.sender === 'assistant') {
+      for (const file of [].concat(message.files_v2 || [], message.files || [])) {
+        if (file) add(file.file_uuid || file.uuid, file.file_name, 'message', file);
+      }
+    }
+    for (const block of Array.isArray(message.content) ? message.content : []) {
+      if (!block) continue;
+      for (const delivery of Array.isArray(block.file_deliveries) ? block.file_deliveries : []) {
+        if (!delivery) continue;
+        const name = String(delivery.path || '').split('/').pop();
+        add(delivery.file_uuid, name, 'sent', { file_uuid: delivery.file_uuid, file_name: name });
+      }
+      if (block.type !== 'tool_result' || !Array.isArray(block.content)) continue;
+      for (const item of block.content) {
+        if (item && item.type === 'image' && item.file_uuid) {
+          add(item.file_uuid, '', 'tool-image', { file_uuid: item.file_uuid, preview_url: item.preview_url, thumbnail_url: item.thumbnail_url });
+        }
+      }
+    }
+  }
+  return stored;
+}
+
+// The files a conversation's artifacts become. Each item is
+//   { filename, content, kind: 'artifact' | 'file', fidelity, sandboxPath, note }
+// and the list carries `records`: the same items without their content, plus
+// one for every sandbox file that could not be had (fidelity 'missing').
+//
+// Fidelity: 'original' is the artifact as the conversation holds it, or a
+// sandbox file's own bytes (see attachSandboxFiles); 'reconstructed' is a
+// sandbox file rebuilt from the tool calls that wrote it; 'incomplete' means a
+// later change could not be applied, so the content is the last version known.
+function extractArtifactFiles(data, artifactFormat = 'original') {
+  const found = findConversationArtifacts(data);
+  const usedFilenames = new Set();
+  const files = [];
+  const records = [];
+
+  const unique = (filename) => {
+    const extensionMatch = filename.match(/(\.[^.]+)$/);
+    const extension = extensionMatch ? extensionMatch[1] : '';
+    const stem = extension ? filename.slice(0, -extension.length) : filename;
+    let candidate = filename;
+    let counter = 1;
+    while (usedFilenames.has(candidate.toLowerCase())) {
+      candidate = `${stem}_${counter}${extension}`;
+      counter++;
+    }
+    usedFilenames.add(candidate.toLowerCase());
+    return candidate;
+  };
+  const add = (item) => {
+    if (item.content !== null) files.push(item);
+    const { content, ...record } = item;
+    records.push(record);
+  };
+
+  for (const artifact of found.artifacts) {
+    const base = (artifact.title || 'artifact').replace(/[<>:"/\\|?*]/g, '_');
+    const converted = convertArtifactFormat(artifact.content, artifact.language, base, artifactFormat);
+    add({
+      filename: unique(converted.filename),
+      content: converted.content,
+      kind: 'artifact',
+      fidelity: artifact.incomplete ? 'incomplete' : 'original',
+      sandboxPath: null,
+      note: artifact.incomplete
+        ? 'A later update to this artifact could not be applied; this is the last version the conversation holds in full'
+        : (artifact.otherBranch ? 'From another branch of the conversation' : '')
+    });
+  }
+
+  const fetched = (data && data.__dmtSandboxFiles) || null;   // Map of path -> Blob
+  const refused = (data && data.__dmtSandboxErrors) || null;  // Map of path -> reason
+  for (const file of found.files) {
+    const filename = unique((file.path.split('/').pop() || 'file').replace(/[<>:"/\\|?*]/g, '_'));
+    const bytes = fetched && fetched.get(file.path);
+    if (bytes) {
+      add({ filename, content: bytes, kind: 'file', fidelity: 'original', sandboxPath: file.path, note: '' });
+    } else if (file.content !== null) {
+      add({
+        filename,
+        content: file.content,
+        kind: 'file',
+        fidelity: file.incomplete ? 'incomplete' : 'reconstructed',
+        sandboxPath: file.path,
+        note: file.incomplete
+          ? 'A later edit to this file could not be applied; this is the last version the conversation holds in full'
+          : 'Rebuilt from the tool calls that wrote the file. If Claude later changed it by running commands, the real file differs'
+      });
+    } else {
+      add({
+        filename,
+        content: null,
+        kind: 'file',
+        fidelity: 'missing',
+        sandboxPath: file.path,
+        note: (refused && refused.get(file.path)) || 'The file exists only in Claude\'s sandbox and was not downloaded'
       });
     }
   }
 
-  return artifactFiles;
+  // Files stored under an ID of their own: see attachSandboxFiles for the download
+  const storedFetched = (data && data.__dmtStoredFiles) || null;  // Map of file ID -> { blob, fidelity }
+  const storedRefused = (data && data.__dmtStoredErrors) || null; // Map of file ID -> reason
+  const storedNotes = {
+    message: 'A file Claude attached to its reply',
+    sent: 'A file Claude sent you',
+    'tool-image': 'An image one of Claude\'s tools returned'
+  };
+  let images = 0;
+  for (const item of found.stored) {
+    const got = storedFetched && storedFetched.get(item.fileUuid);
+    let name = item.name;
+    if (!name) {
+      images++;
+      const mediaType = got && got.blob && got.blob.type ? String(got.blob.type).split(';')[0].trim().toLowerCase() : '';
+      const extensions = typeof DMT_MEDIA_TYPE_EXTENSIONS !== 'undefined' ? DMT_MEDIA_TYPE_EXTENSIONS : {};
+      name = `image-${images}.${extensions[mediaType] || 'png'}`;
+    }
+    const filename = unique(name.replace(/[<>:"/\\|?*]/g, '_'));
+    if (got) {
+      add({ filename, content: got.blob, kind: 'file', fidelity: got.fidelity, sandboxPath: null, fileUuid: item.fileUuid, note: storedNotes[item.source] || '' });
+    } else {
+      add({
+        filename,
+        content: null,
+        kind: 'file',
+        fidelity: 'missing',
+        sandboxPath: null,
+        fileUuid: item.fileUuid,
+        note: (storedRefused && storedRefused.get(item.fileUuid)) || 'claude.ai stores this file, and it was not downloaded'
+      });
+    }
+  }
+
+  files.records = records;
+  return files;
 }
 // ----- Model utilities -----
 
@@ -1106,6 +1486,10 @@ if (typeof module !== 'undefined' && module.exports) {
     isProgrammingLanguage,
     convertArtifactFormat,
     extractArtifactFiles,
+    findConversationArtifacts,
+    findStoredAssistantFiles,
+    sandboxOutputPaths,
+    DMT_SANDBOX_OUTPUTS,
     DEFAULT_MODEL_TIMELINE,
     inferModel,
     formatModelName,

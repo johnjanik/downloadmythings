@@ -7,7 +7,9 @@ DownloadMyThings is an independent project. It is not affiliated with or endorse
 ## What it does
 
 - **Whole projects**: instructions, knowledge files, the project's chats and artifacts in one ZIP, or just the files, or just the chats
-- **Export everything**: every project and every other chat in the account in one action, split into several ZIP files when the account is large
+- **Every artifact**: each artifact in its final version, on every branch of a chat, plus the files Claude made with code, the files it attached or sent, and the images its tools returned. `artifacts.json` says how each one was obtained
+- **Claude Code sessions**: every session from Claude Code on the web as a transcript, with the pages Claude published, the files it wrote and the files it sent you
+- **Export everything**: every project, every other chat and every Claude Code session in the account in one action, split into several ZIP files when the account is large
 - **Chats** as Markdown, JSON (every branch), plain text or PDF, with uploads and pasted text saved as real files if you want them
 - **A manifest in every project ZIP** that says how faithful each file is: original, PDF rendition, extracted text, preview or missing, with a SHA-256. A file claude.ai will not serve is reported, never dropped silently
 - **Sync to a folder**: an incremental copy of the whole account as ordinary files. Each run rewrites only what changed, and can be stopped and resumed
@@ -115,10 +117,22 @@ The **Backups** card backs up **Everything** or **Projects I choose**, as a date
 instructions.md         the project's custom instructions
 files/                  knowledge files
 chats/                  one transcript per conversation
-artifacts/<chat>/       artifacts as files, when that option is on
+artifacts/<chat>/       artifacts and the files Claude made, unless that option is off
 attachments/<chat>/     uploads and pasted text, when that option is on
 manifest.json           what was saved, from where, how faithful, with hashes
 ```
+
+### What a Claude Code session contains
+
+```
+<Session title>.md      what you asked, what Claude said, each tool call and its result
+artifacts/              pages Claude published with its Artifact tool
+files/                  files Claude wrote, rebuilt from the session
+files/sent/             files Claude sent you, as claude.ai stores them
+artifacts.json          each file above and how it was obtained
+```
+
+**Download Code sessions** saves one folder like this per session in a ZIP with a `manifest.json`. Export everything and Sync to a folder put the same folders under `Code/`. With the JSON chat format, the transcript is the session and its full event stream as claude.ai returns them.
 
 ### Chat formats
 
@@ -147,6 +161,7 @@ src/                 the extension, one copy for every browser
   lib/projects.js    project export
   lib/account.js     export everything
   lib/sync.js        sync to a folder
+  lib/code.js        Claude Code sessions: transcripts, published pages, files written and sent
   lib/usage.js       usage limits and the size estimate for a chat
   lib/folders.js     the user's own folders
   lib/manage.js      moving and deleting chats, checked against a fresh list
@@ -181,14 +196,16 @@ The extension relies on claude.ai's internal web API, which is undocumented and 
 
 - The project and file endpoints are claude.ai's internal ones. They are undocumented and can change without notice.
 - Word files usually come back as the text claude.ai extracted, and images sometimes as a preview. The manifest says which.
-- Binary files Claude generated in its sandbox are not exported yet. Text files it created are, as artifacts.
+- Files Claude made in its sandbox are downloaded through claude.ai's internal addresses. Once claude.ai has discarded a conversation's sandbox, a file that was built by a script can no longer be had: it is listed as missing in `artifacts.json`. A text file Claude wrote with its file tools is rebuilt from the conversation and marked `reconstructed`; if Claude later changed it by running a command, the real file differs.
+- The addresses for sandbox files and for Claude Code sessions could not be tried against a real account when this was written. A refusal is reported in the summary and in the manifest, never hidden.
+- A Claude Code session is saved from claude.ai's record of it. Files Claude wrote in full are rebuilt from that record; files it only edited are not saved, and neither is anything a command produced unless Claude sent it to you. A published page that was built by a command is listed with its link.
 - Memory is included in Export everything only when claude.ai returns it. Styles are not exported yet.
 - ZIP exports are built in memory. Every export starts a new ZIP file each time it passes 256 MB, so a very large project or account arrives as several parts that unzip into the same folders. Sync to a folder writes file by file and has no such limit.
 - Sync to a folder needs Chrome or Edge.
 - Moving chats into a project relies on a call that could not be confirmed against a real account when it was written. The panel checks the result and says so if claude.ai moved nothing.
 - The limits come from an undocumented call and are shown as claude.ai reports them. The size of a chat is an estimate from its text; project files, instructions and images are not counted, and some models have a larger window than 200k.
 - Folders live in the extension on one computer. They do not appear in claude.ai's own sidebar and are not shared between browsers.
-- Claude Code sessions and Cowork tasks are not exported.
+- Cowork tasks are not exported. Sessions of Claude Code run on your own computer and never synced to claude.ai are not on claude.ai to download.
 - Automatic backups need the browser to be open.
 - The translations are machine-made and largely unreviewed. A string that is missing in a language is shown in English.
 - Exported files are not translated, and neither are the prompts the extension offers for Claude and Claude Code.

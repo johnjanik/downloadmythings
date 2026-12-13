@@ -25,7 +25,9 @@ var DMT_FIDELITY_LEGEND = {
   'pdf-rendition': 'The PDF claude.ai serves for this document.',
   'preview': 'A preview image, usually smaller than the upload and often WebP.',
   'thumbnail': 'A small thumbnail. Nothing better was available.',
-  'missing': 'claude.ai returned neither the file nor its text.'
+  'missing': 'claude.ai returned neither the file nor its text.',
+  'reconstructed': 'A file Claude made in its sandbox, rebuilt from the tool calls that wrote it. Commands Claude ran afterwards may have changed the real file.',
+  'incomplete': 'An artifact or file whose last change could not be applied. The content is the last version the conversation holds in full.'
 };
 
 // "report.final.PDF" -> { base: "report.final", ext: "PDF" }; no dot -> ext ""
@@ -150,8 +152,11 @@ function listConversationAttachments(data) {
   const seenFiles = new Set();
   let pasted = 0;
 
+  // Files on Claude's own replies are saved with the artifacts when those are
+  // wanted (attachSandboxFiles marks the conversation); they are not uploads.
+  const assistantFilesTaken = Boolean(data && data.__dmtStoredFiles);
   for (const message of (data && Array.isArray(data.chat_messages)) ? data.chat_messages : []) {
-    const files = [].concat(message.files_v2 || [], message.files || []);
+    const files = assistantFilesTaken && message.sender === 'assistant' ? [] : [].concat(message.files_v2 || [], message.files || []);
     for (const file of files) {
       const uuid = file && (file.file_uuid || file.uuid);
       if (!uuid || seenFiles.has(uuid)) continue;
@@ -186,9 +191,152 @@ async function collectAttachmentEntries(orgId, data, folder) {
   return { entries, records };
 }
 
+// ---- Files Claude made in its sandbox ---------------------------------------
+// When Claude creates a file with code (a .docx, a chart, a spreadsheet) it
+// hands it over from /mnt/user-data/outputs/. The conversation names the file
+// but does not hold its bytes: claude.ai serves those from the sandbox's store.
+
+function sandboxFileUrl(orgId, conversationId, path) {
+  return `/api/organizations/${orgId}/conversations/${conversationId}/wiggle/download-file?path=${encodeURIComponent(path)}`;
+}
+
+// The same file inside a ZIP: the address claude.ai's own download button uses
+function sandboxFilesZipUrl(orgId, conversationId, path) {
+  return `/api/organizations/${orgId}/conversations/${conversationId}/wiggle/download-files?paths=${encodeURIComponent(path)}`;
+}
+
+// One sandbox file's bytes, from wherever claude.ai will serve them:
+//   1. the conversation's sandbox, the file itself
+//   2. the conversation's sandbox, as a ZIP holding the one file
+//   3. the Code session behind the conversation: a chat whose tools ran as
+//      Claude Code has no sandbox of its own, and its files are kept there
+// `lookup` is shared by the files of one conversation so the session is
+// looked up once. Throws with every attempt named when none works.
+async function fetchSandboxFile(orgId, conversationId, path, lookup) {
+  const attempts = [];
+  const failed = (source, error) => {
+    if (error.cancelled) throw error;
+    attempts.push(`${source}: ${error.message}`);
+  };
+
+  try {
+    return await getFileBlob(sandboxFileUrl(orgId, conversationId, path));
+  } catch (error) {
+    failed('sandbox', error);
+  }
+
+  if (typeof JSZip !== 'undefined') {
+    try {
+      const packed = await getFileBlob(sandboxFilesZipUrl(orgId, conversationId, path));
+      const archive = await JSZip.loadAsync(await packed.arrayBuffer());
+      const names = Object.keys(archive.files).filter((name) => !archive.files[name].dir);
+      if (names.length === 1) return await archive.file(names[0]).async('blob');
+      attempts.push(`sandbox ZIP: ${names.length} files where one was expected`);
+    } catch (error) {
+      failed('sandbox ZIP', error);
+    }
+  }
+
+  try {
+    if (lookup.session === undefined) {
+      lookup.session = '';
+      lookup.session = await findConversationCodeSession(orgId, conversationId);
+    }
+    if (lookup.session) return await getCodeSessionFile(orgId, lookup.session, path);
+  } catch (error) {
+    failed('Code session', error);
+  }
+
+  const error = new Error(attempts.join('; '));
+  error.status = -1;
+  throw error;
+}
+
+// After this many refusals in a row with no success at all, stop asking: the
+// addresses are wrong for this account or the feature is off, and an account of
+// thousands of chats should not pay for failed requests on every file.
+var DMT_SANDBOX_GIVE_UP_AFTER = 8;
+var dmtSandboxStats = { served: 0, refusedInARow: 0 };
+
+// Download the files Claude made that the conversation names but does not
+// hold, and keep them on the conversation object for extractArtifactFiles:
+//   - files in the sandbox's outputs folder
+//   - files stored under an ID of their own (attached to a reply, sent by
+//     Claude, or returned by a tool as an image)
+// Never throws for a file that cannot be had: that file is listed as missing.
+// Resolves with { wanted, fetched }.
+async function attachSandboxFiles(orgId, data, conversationId) {
+  const id = (data && data.uuid) || conversationId;
+  const found = findConversationArtifacts(data);
+  const wanted = found.files.filter((file) => file.path.startsWith(DMT_SANDBOX_OUTPUTS));
+  const fetched = new Map();
+  const refused = new Map();
+  const storedFetched = new Map();
+  const storedRefused = new Map();
+
+  if (orgId && id) {
+    const lookup = {};
+    for (const file of wanted) {
+      if (dmtSandboxStats.served === 0 && dmtSandboxStats.refusedInARow >= DMT_SANDBOX_GIVE_UP_AFTER) {
+        refused.set(file.path, 'claude.ai is not serving sandbox files for this account');
+        continue;
+      }
+      try {
+        fetched.set(file.path, await fetchSandboxFile(orgId, id, file.path, lookup));
+        dmtSandboxStats.served++;
+        dmtSandboxStats.refusedInARow = 0;
+      } catch (error) {
+        if (error.cancelled) throw error;
+        dmtSandboxStats.refusedInARow++;
+        refused.set(file.path, `claude.ai did not serve the file (${error.message})`);
+      }
+    }
+
+    for (const item of found.stored) {
+      const attempts = [];
+      for (const candidate of fileDownloadCandidates(orgId, item.file)) {
+        try {
+          const blob = await getFileBlob(candidate.url);
+          storedFetched.set(item.fileUuid, { blob, fidelity: candidate.fidelity, source: candidate.source });
+          break;
+        } catch (error) {
+          if (error.cancelled) throw error;
+          attempts.push(`${candidate.source}: ${error.message}`);
+        }
+      }
+      if (!storedFetched.has(item.fileUuid)) storedRefused.set(item.fileUuid, `Tried ${attempts.join('; ')}`);
+    }
+  }
+
+  // Not enumerable: a JSON export of the conversation must not carry them
+  Object.defineProperty(data, '__dmtSandboxFiles', { value: fetched, configurable: true });
+  Object.defineProperty(data, '__dmtSandboxErrors', { value: refused, configurable: true });
+  Object.defineProperty(data, '__dmtStoredFiles', { value: storedFetched, configurable: true });
+  Object.defineProperty(data, '__dmtStoredErrors', { value: storedRefused, configurable: true });
+  return { wanted: wanted.length + found.stored.length, fetched: fetched.size + storedFetched.size };
+}
+
+// What to write beside a conversation's artifacts: nothing while every one is
+// an artifact saved as the conversation holds it, otherwise the full list.
+function artifactRecordsWorthListing(records) {
+  return (records || []).some((record) => record.kind === 'file' || record.fidelity !== 'original');
+}
+
+function countArtifactRecords(records) {
+  const missing = (records || []).filter((record) => record.fidelity === 'missing').length;
+  return { saved: (records || []).length - missing, missing };
+}
+
 // Node (vitest) only; in the browser these are plain globals.
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
+    sandboxFileUrl,
+    sandboxFilesZipUrl,
+    fetchSandboxFile,
+    attachSandboxFiles,
+    artifactRecordsWorthListing,
+    countArtifactRecords,
+    dmtSandboxStats,
     DMT_BINARY_EXTENSIONS,
     DMT_MEDIA_TYPE_EXTENSIONS,
     DMT_FIDELITY_LEGEND,

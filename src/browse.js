@@ -606,7 +606,9 @@ async function exportConversation(conversationId, conversationName) {
       : '';
     let exported = extras.length ? t('Exported: {0} with {1}', conversationName, extras.join(', ')) : t('Exported: {0}', conversationName);
     if (missing) exported += ` (${missing})`;
-    showToast(exported, Boolean(missing), missing ? 8000 : 3000);
+    const lostFiles = result.artifacts ? result.artifacts.missing : 0;
+    if (lostFiles > 0) exported += `. ${tn('{n} file Claude made could not be downloaded', '{n} files Claude made could not be downloaded', lostFiles)}; ${t('see artifacts.json')}`;
+    showToast(exported, Boolean(missing) || lostFiles > 0, missing || lostFiles > 0 ? 8000 : 3000);
   } catch (error) {
     console.error('Export error:', error);
     showToast(t('Failed to export: {0}', error.message), true);
@@ -694,7 +696,9 @@ async function exportAllFiltered() {
       if (result.attachments.saved > 0) sentences.push(tn('{n} attachment saved.', '{n} attachments saved.', result.attachments.saved));
       const missing = result.attachments.missing > 0;
       if (missing) sentences.push(tn('{n} attachment could not be downloaded; see attachments.json.', '{n} attachments could not be downloaded; see attachments.json.', result.attachments.missing));
-      showToast(sentences.join(' '), missing, missing ? 8000 : 3000);
+      const lostFiles = result.artifacts ? result.artifacts.missing : 0;
+      if (lostFiles > 0) sentences.push(`${tn('{n} file Claude made could not be downloaded', '{n} files Claude made could not be downloaded', lostFiles)}; ${t('see artifacts.json')}.`);
+      showToast(sentences.join(' '), missing || lostFiles > 0, missing || lostFiles > 0 ? 8000 : 3000);
     }
   } catch (error) {
     console.error('Export error:', error);

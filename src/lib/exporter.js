@@ -104,9 +104,10 @@ function renderConversation(data, conversationId, options) {
 }
 
 // What exporting ONE conversation produces:
-//   { kind: 'file', filename, content, type, artifactCount: 0 }
-//   { kind: 'zip', filename, entries: [{ path, content }], artifactCount }
+//   { kind: 'file', filename, content, type, artifactCount: 0, artifactRecords }
+//   { kind: 'zip', filename, entries: [{ path, content }], artifactCount, artifactRecords }
 //   { kind: 'empty', error }
+// artifactRecords lists every artifact and sandbox file found, saved or not.
 function buildConversationExport(data, conversationId, options, displayName) {
   const o = normalizeExportOptions(options);
   if (isNothingToExport(o)) return { kind: 'empty', error: nothingToExportMessage() };
@@ -114,8 +115,10 @@ function buildConversationExport(data, conversationId, options, displayName) {
   const safeName = sanitizeFilename(displayName || data.name || conversationId);
   const wantsArtifactFiles = o.extractArtifacts || o.flattenArtifacts;
   const artifactFiles = wantsArtifactFiles ? extractArtifactFiles(data, o.artifactFormat) : [];
+  const artifactRecords = artifactFiles.records || [];
+  const listRecords = artifactRecordsWorthListing(artifactRecords);
 
-  if (artifactFiles.length === 0) {
+  if (artifactFiles.length === 0 && !listRecords) {
     if (!o.includeChats) return { kind: 'empty', error: t('No artifacts found in this conversation.') };
     const rendered = renderConversation(data, conversationId, o);
     return {
@@ -123,7 +126,8 @@ function buildConversationExport(data, conversationId, options, displayName) {
       filename: `${safeName}.${rendered.ext}`,
       content: rendered.content,
       type: rendered.type,
-      artifactCount: 0
+      artifactCount: 0,
+      artifactRecords
     };
   }
 
@@ -133,13 +137,19 @@ function buildConversationExport(data, conversationId, options, displayName) {
     const rendered = renderConversation(data, conversationId, o);
     entries.push({ path: `${flat ? 'Chats/' : ''}${safeName}.${rendered.ext}`, content: rendered.content });
   }
-  for (const artifact of artifactFiles) {
-    const path = flat
-      ? `Artifacts/${safeName}_${artifact.filename}`
-      : `${o.includeChats ? 'artifacts/' : ''}${artifact.filename}`;
-    entries.push({ path, content: artifact.content });
-  }
-  return { kind: 'zip', filename: `${safeName}.zip`, entries, artifactCount: artifactFiles.length };
+  const pathOf = (filename) => (flat
+    ? `Artifacts/${safeName}_${filename}`
+    : `${o.includeChats ? 'artifacts/' : ''}${filename}`);
+  for (const artifact of artifactFiles) entries.push({ path: pathOf(artifact.filename), content: artifact.content });
+  const placed = placeArtifactRecords(artifactRecords, pathOf);
+  // Sandbox files, and anything not saved as the conversation holds it, are listed with how each was obtained
+  if (listRecords) entries.push({ path: 'artifacts.json', content: JSON.stringify(placed, null, 2) });
+  return { kind: 'zip', filename: `${safeName}.zip`, entries, artifactCount: artifactFiles.length, artifactRecords: placed };
+}
+
+// Each record gains the path its file has in the ZIP; null for a file that could not be had.
+function placeArtifactRecords(records, pathOf) {
+  return (records || []).map((record) => ({ ...record, path: record.fidelity === 'missing' ? null : pathOf(record.filename) }));
 }
 
 // The files ONE conversation contributes to a bulk ZIP. Returns [] when the
@@ -153,32 +163,34 @@ function buildBulkEntries(data, conv, options, usedNames) {
 // filed under (null when it added nothing), so attachments can sit beside it.
 function planBulkConversation(data, conv, options, usedNames) {
   const o = normalizeExportOptions(options);
-  if (isNothingToExport(o)) return { name: null, entries: [] };
+  if (isNothingToExport(o)) return { name: null, entries: [], artifactRecords: [] };
 
   const wantsArtifactFiles = o.extractArtifacts || o.flattenArtifacts;
   const artifactFiles = wantsArtifactFiles ? extractArtifactFiles(data, o.artifactFormat) : [];
-  if (!o.includeChats && artifactFiles.length === 0) return { name: null, entries: [] };
+  const artifactRecords = artifactFiles.records || [];
+  if (!o.includeChats && artifactFiles.length === 0) return { name: null, entries: [], artifactRecords };
 
   const safeName = uniqueFilename(sanitizeFilename(conv.name || conv.uuid), '', usedNames);
   const entries = [];
   const rendered = o.includeChats ? renderConversation(data, conv.uuid, o) : null;
+  let pathOf = () => null;
 
-  if (o.extractArtifacts) {
+  if (o.extractArtifacts && artifactFiles.length === 0) {
+    // Nothing but the transcript: no folder needed
+    entries.push({ path: `${safeName}.${rendered.ext}`, content: rendered.content });
+  } else if (o.extractArtifacts) {
     // Nested: one folder per conversation, artifacts in a subfolder
     if (rendered) entries.push({ path: `${safeName}/${safeName}.${rendered.ext}`, content: rendered.content });
-    for (const artifact of artifactFiles) {
-      entries.push({ path: `${safeName}/${rendered ? 'artifacts/' : ''}${artifact.filename}`, content: artifact.content });
-    }
+    pathOf = (filename) => `${safeName}/${rendered ? 'artifacts/' : ''}${filename}`;
   } else if (o.flattenArtifacts) {
     // Flat: Chats/ and Artifacts/ at the top level
     if (rendered) entries.push({ path: `Chats/${safeName}.${rendered.ext}`, content: rendered.content });
-    for (const artifact of artifactFiles) {
-      entries.push({ path: `Artifacts/${safeName}_${artifact.filename}`, content: artifact.content });
-    }
+    pathOf = (filename) => `Artifacts/${safeName}_${filename}`;
   } else {
     entries.push({ path: `${safeName}.${rendered.ext}`, content: rendered.content });
   }
-  return { name: safeName, entries };
+  for (const artifact of artifactFiles) entries.push({ path: pathOf(artifact.filename), content: artifact.content });
+  return { name: safeName, entries, artifactRecords: placeArtifactRecords(artifactRecords, pathOf) };
 }
 
 // Where a conversation's attachments go inside a bulk ZIP, matching the
@@ -263,8 +275,11 @@ async function exportConversationToFile(orgId, conversationId, options, displayN
     throw new Error(t('Unexpected conversation data from claude.ai. Refresh the page and try again.'));
   }
   data.model = inferModel(data);
+  const wantsArtifactFiles = normalizeExportOptions(options).extractArtifacts || normalizeExportOptions(options).flattenArtifacts;
+  if (wantsArtifactFiles) await attachSandboxFiles(orgId, data, conversationId);
 
   let result = buildConversationExport(data, conversationId, options, displayName);
+  const artifacts = countArtifactRecords(result.artifactRecords);
   let attachments = { saved: 0, missing: 0 };
 
   if (normalizeExportOptions(options).includeAttachments) {
@@ -296,7 +311,7 @@ async function exportConversationToFile(orgId, conversationId, options, displayN
     downloadFile(result.content, result.filename, result.type);
   }
   await recordExportTimestamps([conversationId]);
-  return { filename: result.filename, artifactCount: result.artifactCount, attachments };
+  return { filename: result.filename, artifactCount: result.artifactCount, attachments, artifacts };
 }
 
 // Fetch many conversations and download them as one ZIP.
@@ -315,13 +330,15 @@ async function exportConversationsToZip(orgId, conversations, options, hooks) {
   const exportedIds = [];
   const failures = [];
   const attachmentRecords = [];
+  const artifactRecords = [];
   const wantsAttachments = normalizeExportOptions(options).includeAttachments;
+  const wantsArtifactFiles = normalizeExportOptions(options).extractArtifacts || normalizeExportOptions(options).flattenArtifacts;
   let completed = 0;
   let included = 0;
 
   const summary = (extra) => ({
     total, completed, failed: failures.length, included, failures, cancelled: false, filename: null,
-    attachments: countAttachmentRecords(attachmentRecords), ...extra
+    attachments: countAttachmentRecords(attachmentRecords), artifacts: countArtifactRecords(artifactRecords), ...extra
   });
 
   for (let i = 0; i < total; i += DMT_BULK_BATCH_SIZE) {
@@ -339,8 +356,10 @@ async function exportConversationsToZip(orgId, conversations, options, hooks) {
       try {
         if (fetchError) throw fetchError;
         data.model = inferModel(data);
+        if (wantsArtifactFiles) await attachSandboxFiles(orgId, data, conv.uuid);
         const plan = planBulkConversation(data, conv, options, usedNames);
         const convEntries = plan.entries;
+        artifactRecords.push(...(plan.artifactRecords || []).map((record) => ({ conversation: conv.name || conv.uuid, ...record })));
         if (wantsAttachments && listConversationAttachments(data).length > 0) {
           const name = plan.name || uniqueFilename(sanitizeFilename(conv.name || conv.uuid), '', usedNames);
           const collected = await collectAttachmentEntries(orgId, data, bulkAttachmentPrefix(options, name));
@@ -369,6 +388,9 @@ async function exportConversationsToZip(orgId, conversations, options, hooks) {
 
   if (attachmentRecords.length > 0) {
     entries.push({ path: 'attachments.json', content: JSON.stringify(attachmentRecords, null, 2) });
+  }
+  if (artifactRecordsWorthListing(artifactRecords)) {
+    entries.push({ path: 'artifacts.json', content: JSON.stringify(artifactRecords, null, 2) });
   }
   const blob = await zipEntries(entries, (percent) => {
     report({ phase: 'zip', percent, completed, failed: failures.length, total });

@@ -26,6 +26,7 @@ function normalizeProjectOptions(options) {
     includeInstructions: o.includeInstructions !== false,
     includeKnowledge: o.includeKnowledge !== false,
     includeProjectChats: o.includeProjectChats !== false,
+    includeCode: o.includeCode !== false,             // Claude Code sessions, in an account export
     fileFormat: o.fileFormat === 'markdown' ? 'markdown' : 'native', // knowledge files: as stored, or text as .md
     zipFilename: typeof o.zipFilename === 'string' ? o.zipFilename : '',
     layout: o.layout === 'claude-code' ? 'claude-code' : 'project',
@@ -235,6 +236,8 @@ async function collectProject(orgId, project, conversations, options, root, hook
           const path = `chats/${name}.${rendered.ext}`;
           entries.push({ path: `${root}${path}`, content: rendered.content });
 
+          // Artifacts, and the files Claude made in its sandbox, each with how it was obtained
+          if (wantsArtifactFiles) await attachSandboxFiles(orgId, data, conv.uuid);
           const artifactFiles = wantsArtifactFiles ? extractArtifactFiles(data, o.artifactFormat) : [];
           for (const artifact of artifactFiles) {
             entries.push({ path: `${root}artifacts/${name}/${artifact.filename}`, content: artifact.content });
@@ -246,6 +249,13 @@ async function collectProject(orgId, project, conversations, options, root, hook
             updatedAt: conv.updated_at || null,
             artifacts: artifactFiles.length
           };
+          const artifactRecords = artifactFiles.records || [];
+          if (artifactRecords.length > 0) {
+            chatRecord.artifactFiles = artifactRecords.map((record) => ({
+              ...record,
+              path: record.fidelity === 'missing' ? null : `artifacts/${name}/${record.filename}`
+            }));
+          }
           if (o.includeAttachments) {
             const attachments = await collectAttachmentEntries(orgId, data, `attachments/${name}/`);
             for (const entry of attachments.entries) {
@@ -273,10 +283,14 @@ async function collectProject(orgId, project, conversations, options, root, hook
 
 // Counts for the summary line: how many knowledge files came out at each fidelity.
 function summarizeProjectManifests(manifests) {
-  const summary = { projects: manifests.length, knowledge: 0, byFidelity: {}, chats: 0, attachments: 0, attachmentsMissing: 0, failures: 0, hasInstructions: 0 };
+  const summary = { projects: manifests.length, knowledge: 0, byFidelity: {}, chats: 0, artifacts: 0, artifactsMissing: 0, attachments: 0, attachmentsMissing: 0, failures: 0, hasInstructions: 0 };
   for (const manifest of manifests) {
     summary.chats += manifest.chats.length;
     for (const chat of manifest.chats) {
+      for (const record of chat.artifactFiles || []) {
+        if (record.fidelity === 'missing') summary.artifactsMissing++;
+        else summary.artifacts++;
+      }
       for (const record of chat.attachments || []) {
         if (record.fidelity === 'missing') summary.attachmentsMissing++;
         else summary.attachments++;
@@ -312,6 +326,8 @@ function describeProjectExport(summary) {
     parts.push(tn('{n} knowledge file ({0})', '{n} knowledge files ({0})', summary.knowledge, detail));
   }
   if (summary.chats > 0) parts.push(tn('{n} chat', '{n} chats', summary.chats));
+  if (summary.artifacts > 0) parts.push(tn('{n} artifact', '{n} artifacts', summary.artifacts));
+  if (summary.artifactsMissing > 0) parts.push(tn('{n} file Claude made could not be downloaded', '{n} files Claude made could not be downloaded', summary.artifactsMissing));
   if (summary.attachments > 0) parts.push(tn('{n} attachment', '{n} attachments', summary.attachments));
   if (summary.attachmentsMissing > 0) parts.push(tn('{n} attachment missing', '{n} attachments missing', summary.attachmentsMissing));
   if (summary.failures > 0) parts.push(tn('{n} problem, see manifest.json', '{n} problems, see manifest.json', summary.failures));

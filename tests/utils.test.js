@@ -650,3 +650,145 @@ describe('orderSnapshotKeys', () => {
     expect(orderSnapshotKeys(undefined)).toEqual({});
   });
 });
+
+describe('findConversationArtifacts', () => {
+  const { findConversationArtifacts, sandboxOutputPaths } = utils;
+  const ROOT = '00000000-0000-4000-8000-000000000000';
+  const human = (uuid, parent, text) => ({ uuid, parent_message_uuid: parent, sender: 'human', content: [{ type: 'text', text }] });
+  const claude = (uuid, parent, ...content) => ({ uuid, parent_message_uuid: parent, sender: 'assistant', content });
+  const artifact = (input) => ({ type: 'tool_use', name: 'artifacts', input });
+  const tool = (name, input) => ({ type: 'tool_use', name, input });
+
+  it('gives an artifact its final content after updates and a rewrite', () => {
+    const data = {
+      current_leaf_message_uuid: 'm6',
+      chat_messages: [
+        human('m1', ROOT, 'a poem please'),
+        claude('m2', 'm1', artifact({ command: 'create', id: 'poem', type: 'text/markdown', title: 'Poem', content: 'Roses are red\nViolets are blue' })),
+        human('m3', 'm2', 'make them tulips'),
+        claude('m4', 'm3', artifact({ command: 'update', id: 'poem', old_str: 'Roses', new_str: 'Tulips' })),
+        human('m5', 'm4', 'and a script'),
+        claude('m6', 'm5',
+          artifact({ command: 'create', id: 'script', type: 'application/vnd.ant.code', language: 'python', title: 'Counter', content: 'print(1)' }),
+          artifact({ command: 'rewrite', id: 'script', content: 'print(2)' })),
+      ],
+    };
+    const found = findConversationArtifacts(data);
+    expect(found.artifacts.map((a) => [a.identifier, a.title, a.language, a.content, a.incomplete])).toEqual([
+      ['poem', 'Poem', 'markdown', 'Tulips are red\nViolets are blue', false],
+      ['script', 'Counter', 'python', 'print(2)', false],
+    ]);
+    expect(extractArtifactFiles(data).map((f) => [f.filename, f.fidelity])).toEqual([['Poem.md', 'original'], ['Counter.py', 'original']]);
+  });
+
+  it('keeps the last full version and says so when an update cannot be applied', () => {
+    const data = {
+      current_leaf_message_uuid: 'm2',
+      chat_messages: [
+        claude('m1', ROOT, artifact({ command: 'create', id: 'a', type: 'text/markdown', title: 'Notes', content: 'one two' })),
+        claude('m2', 'm1', artifact({ command: 'update', id: 'a', old_str: 'not there', new_str: 'x' })),
+      ],
+    };
+    const files = extractArtifactFiles(data);
+    expect(files[0]).toMatchObject({ filename: 'Notes.md', content: 'one two', fidelity: 'incomplete' });
+    expect(files.records[0].note).toMatch(/could not be applied/);
+  });
+
+  it('finds artifacts on every branch, the branch on screen first', () => {
+    const data = {
+      current_leaf_message_uuid: 'b2',
+      chat_messages: [
+        human('m1', ROOT, 'draw'),
+        claude('a1', 'm1', artifact({ command: 'create', id: 'pic', type: 'image/svg+xml', title: 'Drawing', content: '<svg>first</svg>' })),
+        human('m2', 'a1', 'and a list'),
+        claude('a2', 'm2', artifact({ command: 'create', id: 'list', type: 'text/markdown', title: 'List', content: '- only on the old branch' })),
+        // the user went back and regenerated: a second branch from m1
+        claude('b1', 'm1', artifact({ command: 'create', id: 'pic', type: 'image/svg+xml', title: 'Drawing', content: '<svg>second</svg>' })),
+        human('b2', 'b1', 'thanks'),
+      ],
+    };
+    const found = findConversationArtifacts(data);
+    expect(found.artifacts.map((a) => [a.title, a.content, a.otherBranch])).toEqual([
+      ['Drawing', '<svg>second</svg>', false],
+      ['Drawing', '<svg>first</svg>', true],
+      ['List', '- only on the old branch', true],
+    ]);
+    expect(extractArtifactFiles(data).map((f) => f.filename)).toEqual(['Drawing.svg', 'Drawing_1.svg', 'List.md']);
+  });
+
+  it('reads inline <antArtifact> tags, and a later tag with the same identifier replaces the earlier one', () => {
+    const tag = (body) => `Here you go. <antArtifact identifier="doc" type="text/markdown" title="Plan">${body}</antArtifact>`;
+    const data = {
+      current_leaf_message_uuid: 'm2',
+      chat_messages: [claude('m1', ROOT, { type: 'text', text: tag('v1') }), claude('m2', 'm1', { type: 'text', text: tag('v2') })],
+    };
+    expect(findConversationArtifacts(data).artifacts.map((a) => a.content)).toEqual(['v2']);
+  });
+
+  it('rebuilds files Claude wrote with its file tools, edits included', () => {
+    const data = {
+      current_leaf_message_uuid: 'm1',
+      chat_messages: [claude('m1', ROOT,
+        tool('create_file', { path: '/home/claude/report.md', file_text: '# Report\nDraft' }),
+        tool('str_replace', { path: '/home/claude/report.md', old_str: 'Draft', new_str: 'Final' }),
+        tool('create_file', { path: '/home/claude/helper.py', file_text: 'x = 1' }),
+        tool('str_replace', { path: '/home/claude/helper.py', old_str: 'nowhere', new_str: 'y' }))],
+    };
+    const found = findConversationArtifacts(data);
+    expect(found.files).toEqual([
+      { path: '/home/claude/report.md', content: '# Report\nFinal', incomplete: false, otherBranch: false },
+      { path: '/home/claude/helper.py', content: 'x = 1', incomplete: true, otherBranch: false },
+    ]);
+    expect(extractArtifactFiles(data).map((f) => [f.filename, f.kind, f.fidelity])).toEqual([
+      ['report.md', 'file', 'reconstructed'], ['helper.py', 'file', 'incomplete'],
+    ]);
+  });
+
+  it('lists what Claude handed over from its outputs folder, wherever it is named', () => {
+    const data = {
+      current_leaf_message_uuid: 'm1',
+      chat_messages: [claude('m1', ROOT,
+        tool('create_file', { path: '/home/claude/notes.md', file_text: 'notes' }),
+        tool('bash_tool', { command: 'python build.py && cp /home/claude/notes.md /mnt/user-data/outputs/notes.md' }),
+        tool('present_files', { filepaths: ['/mnt/user-data/outputs/budget.xlsx'] }),
+        { type: 'tool_result', name: 'present_files', content: [{ type: 'local_resource', file_path: '/mnt/user-data/outputs/chart.png', name: 'chart' }] },
+        { type: 'text', text: '[View the deck](computer:///mnt/user-data/outputs/Q4%20deck.pptx). Done.' })],
+    };
+    const found = findConversationArtifacts(data);
+    expect(found.files.map((f) => [f.path, f.content])).toEqual([
+      ['/mnt/user-data/outputs/notes.md', 'notes'],   // written elsewhere, then copied: one file, text known
+      ['/mnt/user-data/outputs/budget.xlsx', null],
+      ['/mnt/user-data/outputs/chart.png', null],
+      ['/mnt/user-data/outputs/Q4 deck.pptx', null],
+    ]);
+
+    // Without the bytes: the text file is rebuilt, the binary ones are reported as missing
+    const without = extractArtifactFiles(data);
+    expect(without.map((f) => f.filename)).toEqual(['notes.md']);
+    expect(without.records.map((r) => [r.filename, r.fidelity])).toEqual([
+      ['notes.md', 'reconstructed'], ['budget.xlsx', 'missing'], ['chart.png', 'missing'], ['Q4 deck.pptx', 'missing'],
+    ]);
+
+    // With the bytes fetched from the sandbox, every file is the original
+    const bytes = new Map([['/mnt/user-data/outputs/budget.xlsx', new Blob(['xlsx'])], ['/mnt/user-data/outputs/notes.md', new Blob(['real notes'])]]);
+    Object.defineProperty(data, '__dmtSandboxFiles', { value: bytes });
+    const withBytes = extractArtifactFiles(data);
+    expect(withBytes.records.map((r) => [r.filename, r.fidelity])).toEqual([
+      ['notes.md', 'original'], ['budget.xlsx', 'original'], ['chart.png', 'missing'], ['Q4 deck.pptx', 'missing'],
+    ]);
+    expect(withBytes[1].content).toBe(bytes.get('/mnt/user-data/outputs/budget.xlsx'));
+  });
+
+  it('picks output paths out of text and trims what is not part of them', () => {
+    expect(sandboxOutputPaths('Saved to /mnt/user-data/outputs/a.docx, and /mnt/user-data/outputs/sub/b.csv.')).toEqual([
+      '/mnt/user-data/outputs/a.docx', '/mnt/user-data/outputs/sub/b.csv',
+    ]);
+    expect(sandboxOutputPaths('ls /mnt/user-data/outputs/ and nothing else')).toEqual([]);
+  });
+
+  it('copes with a conversation that has no messages, or only plain text', () => {
+    expect(findConversationArtifacts({})).toEqual({ artifacts: [], files: [], stored: [] });
+    expect(findConversationArtifacts({ chat_messages: [{ uuid: 'x', text: 'hello' }] })).toEqual({ artifacts: [], files: [], stored: [] });
+    expect(extractArtifactFiles({ chat_messages: [] }).records).toEqual([]);
+  });
+});
