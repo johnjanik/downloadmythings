@@ -3,6 +3,7 @@
 //   Projects/<Project name>/   each project as a project export
 //                              (instructions, files, chats, its own manifest)
 //   Chats/                     conversations that belong to no exported project
+//   Code/<Session title>/      each Claude Code session: transcript and files
 //   memory.json                account memory, when claude.ai returns it
 //   manifest.json              what was saved, what was not, and any problems
 //
@@ -15,7 +16,7 @@ if (typeof module !== 'undefined' && module.exports && typeof collectProject ===
   Object.assign(
     globalThis,
     require('./utils.js'), require('./store.js'), require('./api.js'),
-    require('./files.js'), require('./exporter.js'), require('./projects.js')
+    require('./files.js'), require('./exporter.js'), require('./projects.js'), require('./code.js')
   );
 }
 
@@ -25,8 +26,9 @@ function describeAccountExport(counts, partCount) {
     tn('{n} project', '{n} projects', counts.projects),
     tn('{n} other chat', '{n} other chats', counts.otherChats),
     tn('{n} ZIP file', '{n} ZIP files', partCount));
-  if (counts.problems === 0) return text;
-  return t('{0}; {1}', text, tn('{n} problem, see manifest.json', '{n} problems, see manifest.json', counts.problems));
+  const withCode = counts.codeSessions > 0 ? t('{0}, {1}', text, tn('{n} Code session', '{n} Code sessions', counts.codeSessions)) : text;
+  if (counts.problems === 0) return withCode;
+  return t('{0}; {1}', withCode, tn('{n} problem, see manifest.json', '{n} problems, see manifest.json', counts.problems));
 }
 
 // hooks: { onProgress({ label, percent }), isCancelled() }
@@ -40,7 +42,24 @@ async function exportEverything(orgId, projects, conversations, options, hooks) 
   const exportedProjectIds = new Set(projects.map((project) => project.uuid));
   // A chat whose project is not being exported still must not be lost
   const otherChats = conversations.filter((conv) => !exportedProjectIds.has(projectIdOf(conv)));
-  const totalUnits = Math.max(1, projects.length + otherChats.length);
+
+  // Claude Code sessions: the caller's list (already narrowed to a date range),
+  // or every session claude.ai lists. An account without Code is not an error.
+  let codeSessions = [];
+  let codeProblem = null;
+  if (isCancelled()) return { cancelled: true, parts: [], counts: null };
+  if (o.includeCode) {
+    try {
+      codeSessions = Array.isArray((options || {}).codeSessions)
+        ? options.codeSessions
+        : pickCodeSessions(await listCodeSessions(orgId), (options || {}).dateFrom, (options || {}).dateTo);
+    } catch (error) {
+      if (error.cancelled) return { cancelled: true, parts: [], counts: null };
+      codeProblem = `claude.ai did not return them (${error.message})`;
+    }
+  }
+
+  const totalUnits = Math.max(1, projects.length + otherChats.length + codeSessions.length);
   let doneUnits = 0;
   const percent = () => (doneUnits / totalUnits) * 100;
 
@@ -57,6 +76,7 @@ async function exportEverything(orgId, projects, conversations, options, hooks) 
     parts: [],
     projects: [],
     otherChats: [],
+    codeSessions: [],
     memory: null,
     notIncluded: [],
     failures: []
@@ -132,7 +152,23 @@ async function exportEverything(orgId, projects, conversations, options, hooks) 
   }
   if (isCancelled()) return cancelled();
 
-  // 3. Memory, when claude.ai hands it over. Styles have no known endpoint yet.
+  // 3. Claude Code sessions
+  if (codeProblem) manifest.notIncluded.push({ what: 'Claude Code sessions', reason: codeProblem });
+  if (codeSessions.length > 0) {
+    const code = await collectCodeSessions(orgId, codeSessions, o, 'Code/', {
+      isCancelled,
+      onProgress: ({ label }) => report(label, percent()),
+      emit: async (entries) => {
+        await writer.add(entries);
+        doneUnits++;
+      }
+    });
+    if (code.cancelled) return cancelled();
+    manifest.codeSessions = code.records;
+    manifest.failures.push(...code.failures);
+  }
+
+  // 4. Memory, when claude.ai hands it over. Styles have no known endpoint yet.
   const lastEntries = [];
   try {
     const memory = await getAccountMemory(orgId);
@@ -143,8 +179,9 @@ async function exportEverything(orgId, projects, conversations, options, hooks) 
   }
   manifest.notIncluded.push({ what: 'styles', reason: 'Not supported yet' });
 
-  // 4. The account manifest goes in the last part
+  // 5. The account manifest goes in the last part
   const counts = {
+    codeSessions: manifest.codeSessions.length,
     projects: manifest.projects.length,
     projectChats: manifest.projects.reduce((sum, project) => sum + project.chats, 0),
     knowledgeFiles: manifest.projects.reduce((sum, project) => sum + project.knowledgeFiles, 0),

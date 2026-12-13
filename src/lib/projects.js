@@ -26,6 +26,7 @@ function normalizeProjectOptions(options) {
     includeInstructions: o.includeInstructions !== false,
     includeKnowledge: o.includeKnowledge !== false,
     includeProjectChats: o.includeProjectChats !== false,
+    includeCode: o.includeCode !== false,             // Claude Code sessions, in an account export
     fileFormat: o.fileFormat === 'markdown' ? 'markdown' : 'native', // knowledge files: as stored, or text as .md
     zipFilename: typeof o.zipFilename === 'string' ? o.zipFilename : '',
     layout: o.layout === 'claude-code' ? 'claude-code' : 'project',

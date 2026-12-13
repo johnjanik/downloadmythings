@@ -28,6 +28,7 @@ export const CONTENT_SCRIPTS = [
   'lib/files.js',
   'lib/exporter.js',
   'lib/projects.js',
+  'lib/code.js',
   'page-button.js',
   'content.js',
 ];

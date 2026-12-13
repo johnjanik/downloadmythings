@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.6.0] - 2026-12-13
+
+### Added
+
+- **Every artifact, by default.** A chat, project, account or backup export now saves every artifact as a file without being asked. An artifact made with the artifacts tool is saved in its final version, with every later update and rewrite applied. Artifacts on branches other than the one shown are saved too.
+- **Files Claude made with code.** Text files are rebuilt from the tool calls that wrote them. Files left in the sandbox's outputs folder (a spreadsheet, a chart, a document built by a script) are downloaded from claude.ai, from the conversation's sandbox or from the Code session behind it. Files Claude attached to a reply or sent you, and images its tools returned, are downloaded as well.
+- **Claude Code sessions.** A new **Claude Code** card downloads every session from Claude Code on the web: the transcript (what you asked, what Claude said, each tool call and its result, subagents at the end), the pages Claude published with its Artifact tool, the files it wrote, and the files it sent you. **Export everything**, backups of everything and **Sync to a folder** include them under `Code/`. On a Code session page, the panel and the page button offer **Download this session**.
+- `artifacts.json` beside the artifacts lists each file, where it sits in the ZIP and how it was obtained: `original`, `reconstructed` (rebuilt from the conversation), `incomplete` (a later change could not be applied) or `missing`, with the reason.
+
+### Changed
+
+- "Artifacts as separate files" is on unless you switch it off. Settings saved by an earlier version are switched on once.
+- A chat with artifacts now downloads as a ZIP (the transcript plus `artifacts/`). A chat without any still downloads as a single file.
+- Export summaries count artifacts and say how many files Claude made could not be downloaded.
+- A file on one of Claude's own replies is saved with the artifacts, and no longer with the uploads.
+
+### Notes
+
+- The addresses for sandbox files and for Code sessions are claude.ai's internal ones and could not be tried against a real account from the build environment. They follow what claude.ai's own pages request. Where claude.ai refuses, the file or session is listed with the reason and the rest of the export carries on.
+- A page published from Claude Code is saved as Claude wrote it in the session. A page that was built by a command, not written with the Write tool, is listed as missing with its link.
+- A file Claude only edited in a Code session is not saved: the session never shows the whole of it. Your repository has it.
+- The new interface text is in English in every language until the next translation pass.
+
 ## [0.5.0] - 2026-11-28
 
 ### Added

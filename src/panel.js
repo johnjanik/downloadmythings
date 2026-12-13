@@ -12,8 +12,11 @@ const state = {
   orgId: null,
   projects: [],
   conversations: [],
-  context: null,       // what the active tab shows: { kind: 'project' | 'conversation', id }
+  context: null,       // what the active tab shows: { kind: 'project' | 'conversation' | 'code-session', id }
   chat: null,          // the open conversation, when there is one
+  codeSession: null,   // the open Claude Code session, when there is one: { id }
+  codeSessions: null,  // the account's Claude Code sessions, once listed
+  codeProblem: '',     // why they could not be listed
   project: null,       // the project the card is showing
   knowledge: null,     // that project's files, once listed
   job: null,           // { cancelled } while an export runs
@@ -58,6 +61,8 @@ function targetFromUrl(url) {
     if (chat) return { kind: 'conversation', id: chat[1] };
     const project = parsed.pathname.match(/^\/project\/([0-9a-f-]{36})/i);
     if (project) return { kind: 'project', id: project[1] };
+    const session = parsed.pathname.match(/^\/code\/(session_[A-Za-z0-9]+)/);
+    if (session) return { kind: 'code-session', id: session[1] };
   } catch (error) {
     // not a URL
   }
@@ -171,6 +176,21 @@ function renderChatCard() {
   if (state.chat) $('chatName').textContent = state.chat.name || t('Untitled conversation');
 }
 
+function renderCodeCards() {
+  const open = state.codeSession;
+  $('codeSessionCard').hidden = !open;
+  if (open) {
+    const listed = (state.codeSessions || []).find((session) => codeSessionId(session) === open.id);
+    $('codeSessionName').textContent = listed ? codeSessionTitle(listed) : open.id;
+  }
+  $('downloadCodeSession').disabled = !state.orgId || Boolean(state.job);
+  $('codeButton').disabled = !state.orgId || Boolean(state.job);
+  const count = $('codeCount');
+  if (state.codeProblem) count.textContent = t('claude.ai did not list your Code sessions ({0})', state.codeProblem);
+  else if (state.codeSessions) count.textContent = tn('{n} Code session', '{n} Code sessions', state.codeSessions.length);
+  else count.textContent = '';
+}
+
 function renderProjectCard() {
   const picker = $('projectPicker');
   picker.replaceChildren(new Option(state.projects.length > 0 ? t('Choose a project...') : t('No projects found'), ''));
@@ -212,6 +232,7 @@ function renderProjectCard() {
   for (const id of ['downloadProject', 'downloadFiles', 'downloadChats', 'moveToClaudeCode']) $(id).disabled = !ready;
   $('everythingButton').disabled = !state.orgId || Boolean(state.job);
   $('downloadChat').disabled = Boolean(state.job);
+  renderCodeCards();
   renderSyncCard();
   renderBackupCard();
 }
@@ -261,6 +282,7 @@ function renderExplorer() {
 
 function renderExportTab() {
   renderChatCard();
+  renderCodeCards();
   renderProjectCard();
   renderExplorer();
   renderInsights(); // panel-insights.js: chat size, what fills the project, the project's folder
@@ -301,6 +323,8 @@ async function applyContext() {
     ? (state.conversations.find((conv) => conv.uuid === context.id) || { uuid: context.id, name: '' })
     : null;
 
+  state.codeSession = context && context.kind === 'code-session' ? { id: context.id } : null;
+
   let projectId = state.project ? state.project.uuid : null; // keep the user's own pick
   if (context && context.kind === 'project') projectId = context.id;
   else if (state.chat && projectIdOf(state.chat)) projectId = projectIdOf(state.chat);
@@ -338,6 +362,34 @@ async function loadAccount() {
   await applyContext();
   renderLibrary();
   loadUsage(); // panel-insights.js
+  loadCodeSessions();
+}
+
+// Claude Code sessions are listed on their own: an account without Code, or a
+// refusal from claude.ai, must not hold up the rest of the panel.
+async function loadCodeSessions() {
+  if (!state.orgId) return;
+  try {
+    state.codeSessions = pickCodeSessions(await listCodeSessions(state.orgId));
+    state.codeProblem = '';
+  } catch (error) {
+    state.codeSessions = null;
+    state.codeProblem = error.message || String(error);
+  }
+  renderCodeCards();
+}
+
+async function saveCodeSession(sessionId) {
+  const options = readOptions();
+  try {
+    const saved = await exportCodeSessionToFile(state.orgId, sessionId, { ...options, format: options.format === 'pdf' ? 'markdown' : options.format });
+    const lost = saved.record.missing;
+    showNotice(lost > 0
+      ? `${t('Saved {0}', saved.filename)}. ${tn('{n} file Claude made could not be downloaded', '{n} files Claude made could not be downloaded', lost)}; ${t('see artifacts.json')}`
+      : t('Saved {0}', saved.filename), lost > 0 ? undefined : 'info');
+  } catch (error) {
+    showNotice(t('Could not save the Code session: {0}', error.message));
+  }
 }
 
 // ---------------------------------------------------------------- single downloads
@@ -527,6 +579,24 @@ async function runJob(job) {
       };
       const result = await exportProjectsToZip(state.orgId, chosen, inRange, backupOptions, hooks);
       if (!result.cancelled) message = t('Saved {0}. {1}', savedZipNames(result), describeProjectExport(result.summary));
+    } else if (job.type === 'code') {
+      const codeOptions = { ...options, format: options.format === 'pdf' ? 'markdown' : options.format };
+      const listed = pickCodeSessions(await listCodeSessions(state.orgId));
+      state.codeSessions = listed;
+      state.codeProblem = '';
+      const sessions = pickCodeSessions(listed, options.dateFrom, options.dateTo);
+      if (sessions.length === 0) {
+        message = listed.length === 0 ? t('No Claude Code sessions were found in this account.') : t('No Claude Code session falls inside the chosen dates.');
+      } else {
+        const result = await exportCodeSessions(state.orgId, sessions, codeOptions, hooks);
+        if (result.failures.length > 0) console.warn('Code sessions that could not be saved:', result.failures);
+        if (!result.cancelled) {
+          problem = result.counts.failed > 0 || result.counts.missing > 0;
+          message = result.parts.length === 0
+            ? t('Nothing was saved. First problem: {0}', result.failures.length > 0 ? result.failures[0].message : t('no session had anything to export with these settings'))
+            : t('Saved {0}: {1}', result.parts.join(', '), describeCodeExport(result.counts));
+        }
+      }
     } else if (job.type === 'everything') {
       const everythingOptions = { ...options, format: options.format === 'pdf' ? 'markdown' : options.format };
       const result = await exportEverything(state.orgId, state.projects, inRange, everythingOptions, hooks);
@@ -880,6 +950,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   $('downloadChats').addEventListener('click', () => startJob(projectJob('chats')));
   $('downloadChat').addEventListener('click', () => state.chat && saveChat(state.chat.uuid, state.chat.name));
   $('everythingButton').addEventListener('click', () => startJob({ type: 'everything', options: readOptions() }));
+  $('codeButton').addEventListener('click', () => startJob({ type: 'code', options: readOptions() }));
+  $('downloadCodeSession').addEventListener('click', () => state.codeSession && saveCodeSession(state.codeSession.id));
   $('cancelJob').addEventListener('click', () => {
     if (state.job) {
       state.job.cancelled = true;

@@ -39,7 +39,10 @@ function stubClaude(routes) {
   const requested = [];
   vi.stubGlobal('fetch', vi.fn(async (url) => {
     const parsed = new URL(url);
-    const key = parsed.pathname.includes('/wiggle/download-file') ? `sandbox:${parsed.searchParams.get('path')}` : parsed.pathname;
+    let key = parsed.pathname;
+    if (key.endsWith('/wiggle/download-file')) key = `sandbox:${parsed.searchParams.get('path')}`;
+    else if (key.endsWith('/wiggle/download-files')) key = `sandbox-zip:${parsed.searchParams.get('paths')}`;
+    else if (/^\/v1\/code\/sessions\/[^/]+\/file$/.test(key)) key = `session-file:${parsed.searchParams.get('path')}`;
     requested.push(key);
     const make = routes[key];
     return make ? make() : new Response('{}', { status: 404 });
@@ -75,7 +78,8 @@ describe('attachSandboxFiles', () => {
     const result = await attachSandboxFiles(ORG, data);
 
     expect(result).toEqual({ wanted: 3, fetched: 1 });
-    expect(requested.sort()).toEqual(['sandbox:/mnt/user-data/outputs/budget.xlsx', 'sandbox:/mnt/user-data/outputs/chart.png', 'sandbox:/mnt/user-data/outputs/notes.md']);
+    expect(requested.filter((key) => key.startsWith('sandbox:')).sort())
+      .toEqual(['sandbox:/mnt/user-data/outputs/budget.xlsx', 'sandbox:/mnt/user-data/outputs/chart.png', 'sandbox:/mnt/user-data/outputs/notes.md']);
     expect(sandboxFileUrl(ORG, 'c-1', '/mnt/user-data/outputs/Q4 deck.pptx'))
       .toBe('/api/organizations/org-1/conversations/c-1/wiggle/download-file?path=%2Fmnt%2Fuser-data%2Foutputs%2FQ4%20deck.pptx');
     expect(await data.__dmtSandboxFiles.get('/mnt/user-data/outputs/budget.xlsx').text()).toBe('XLSX');
@@ -94,10 +98,86 @@ describe('attachSandboxFiles', () => {
   it('stops asking once claude.ai has refused many files and served none', async () => {
     const requested = stubClaude({});
     for (let i = 0; i < 4; i++) await attachSandboxFiles(ORG, chat(`c-${i}`)); // 12 files wanted in all
-    expect(requested).toHaveLength(8);
+    expect(requested.filter((key) => key.startsWith('sandbox:'))).toHaveLength(8);
     const last = chat('c-last');
     await attachSandboxFiles(ORG, last);
     expect(last.__dmtSandboxErrors.get('/mnt/user-data/outputs/chart.png')).toBe('claude.ai is not serving sandbox files for this account');
+  });
+});
+
+describe('where a sandbox file can come from', () => {
+  const packed = async (name, text) => {
+    const zip = new JSZip();
+    zip.file(name, text);
+    return zip.generateAsync({ type: 'uint8array' });
+  };
+
+  it('falls back to the ZIP claude.ai builds for its own download button', async () => {
+    const body = await packed('budget.xlsx', 'XLSX from the zip');
+    stubClaude({ 'sandbox-zip:/mnt/user-data/outputs/budget.xlsx': bytes(body, 'application/zip') });
+    const data = chat();
+    await attachSandboxFiles(ORG, data);
+    expect(await data.__dmtSandboxFiles.get('/mnt/user-data/outputs/budget.xlsx').text()).toBe('XLSX from the zip');
+  });
+
+  it('reads the file from the Code session behind a chat whose tools ran as Claude Code', async () => {
+    const requested = stubClaude({
+      '/v1/code/sessions': json({ data: [{ id: 'cse_1' }] }),
+      'session-file:/mnt/user-data/outputs/chart.png': bytes('PNG from the session', 'image/png'),
+    });
+    const data = chat();
+    const result = await attachSandboxFiles(ORG, data);
+    expect(result).toEqual({ wanted: 3, fetched: 1 });
+    expect(await data.__dmtSandboxFiles.get('/mnt/user-data/outputs/chart.png').text()).toBe('PNG from the session');
+    // The session is looked up once for the conversation, with the headers the Code page sends
+    expect(requested.filter((key) => key === '/v1/code/sessions')).toHaveLength(1);
+    const lookup = fetch.mock.calls.find(([url]) => new URL(url).pathname === '/v1/code/sessions');
+    expect(new URL(lookup[0]).searchParams.get('tags')).toBe('bard-conversation:c-1');
+    expect(lookup[1].headers).toMatchObject({ 'anthropic-version': '2023-06-01', 'x-organization-uuid': ORG });
+    expect(data.__dmtSandboxErrors.get('/mnt/user-data/outputs/budget.xlsx')).toMatch(/sandbox: .*sandbox ZIP: .*Code session: /);
+  });
+});
+
+describe('files Claude made that claude.ai stores under an ID', () => {
+  const withStored = () => {
+    const data = chat('c-1', 'Report');
+    data.chat_messages[0].files = [{ file_uuid: 'up-1', file_name: 'brief.pdf' }];
+    data.chat_messages[1].files = [{ file_uuid: 'made-1', file_name: 'report.docx', file_kind: 'document' }];
+    data.chat_messages[1].content = [
+      { type: 'tool_result', content: [{ type: 'image', file_uuid: 'img-1' }, { type: 'text', text: 'drawn' }] },
+      { type: 'tool_result', file_deliveries: [{ file_uuid: 'sent-1', path: '/home/user/out/slides.pptx' }], content: [] },
+      { type: 'text', text: 'Done.' },
+    ];
+    return data;
+  };
+  const stored = {
+    '/api/organizations/org-1/chat_conversations/c-1': () => new Response(JSON.stringify(withStored()), { headers: { 'content-type': 'application/json' } }),
+    '/api/organizations/org-1/files/made-1/contents': bytes('DOCX', 'application/octet-stream'),
+    '/api/organizations/org-1/files/img-1/contents': bytes('JPEG', 'image/jpeg'),
+    '/api/organizations/org-1/files/up-1/contents': bytes('PDF', 'application/pdf'),
+  };
+
+  it('saves them with the artifacts, and lists the one claude.ai would not serve', async () => {
+    stubClaude(stored);
+    const result = await exportConversationToFile(ORG, 'c-1', { format: 'markdown', extractArtifacts: true });
+    const { archive, names } = await namesIn(saved[0]);
+    expect(names).toEqual(['Report.md', 'artifacts.json', 'artifacts/image-1.jpg', 'artifacts/report.docx']);
+    expect(await archive.file('artifacts/report.docx').async('string')).toBe('DOCX');
+    const listed = JSON.parse(await archive.file('artifacts.json').async('string'));
+    expect(listed.map((r) => [r.filename, r.fidelity, r.fileUuid, r.path])).toEqual([
+      ['report.docx', 'original', 'made-1', 'artifacts/report.docx'],
+      ['image-1.jpg', 'original', 'img-1', 'artifacts/image-1.jpg'],
+      ['slides.pptx', 'missing', 'sent-1', null],
+    ]);
+    expect(result.artifacts).toEqual({ saved: 2, missing: 1 });
+  });
+
+  it('keeps them out of the uploads when both are wanted, so nothing is saved twice', async () => {
+    stubClaude(stored);
+    await exportConversationToFile(ORG, 'c-1', { format: 'markdown', extractArtifacts: true, includeAttachments: true });
+    const { names } = await namesIn(saved[0]);
+    expect(names.filter((n) => n.includes('report.docx'))).toEqual(['artifacts/report.docx']);
+    expect(names).toContain('attachments/brief.pdf');
   });
 });
 

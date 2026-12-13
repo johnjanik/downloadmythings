@@ -152,8 +152,11 @@ function listConversationAttachments(data) {
   const seenFiles = new Set();
   let pasted = 0;
 
+  // Files on Claude's own replies are saved with the artifacts when those are
+  // wanted (attachSandboxFiles marks the conversation); they are not uploads.
+  const assistantFilesTaken = Boolean(data && data.__dmtStoredFiles);
   for (const message of (data && Array.isArray(data.chat_messages)) ? data.chat_messages : []) {
-    const files = [].concat(message.files_v2 || [], message.files || []);
+    const files = assistantFilesTaken && message.sender === 'assistant' ? [] : [].concat(message.files_v2 || [], message.files || []);
     for (const file of files) {
       const uuid = file && (file.file_uuid || file.uuid);
       if (!uuid || seenFiles.has(uuid)) continue;
@@ -197,42 +200,120 @@ function sandboxFileUrl(orgId, conversationId, path) {
   return `/api/organizations/${orgId}/conversations/${conversationId}/wiggle/download-file?path=${encodeURIComponent(path)}`;
 }
 
+// The same file inside a ZIP: the address claude.ai's own download button uses
+function sandboxFilesZipUrl(orgId, conversationId, path) {
+  return `/api/organizations/${orgId}/conversations/${conversationId}/wiggle/download-files?paths=${encodeURIComponent(path)}`;
+}
+
+// One sandbox file's bytes, from wherever claude.ai will serve them:
+//   1. the conversation's sandbox, the file itself
+//   2. the conversation's sandbox, as a ZIP holding the one file
+//   3. the Code session behind the conversation: a chat whose tools ran as
+//      Claude Code has no sandbox of its own, and its files are kept there
+// `lookup` is shared by the files of one conversation so the session is
+// looked up once. Throws with every attempt named when none works.
+async function fetchSandboxFile(orgId, conversationId, path, lookup) {
+  const attempts = [];
+  const failed = (source, error) => {
+    if (error.cancelled) throw error;
+    attempts.push(`${source}: ${error.message}`);
+  };
+
+  try {
+    return await getFileBlob(sandboxFileUrl(orgId, conversationId, path));
+  } catch (error) {
+    failed('sandbox', error);
+  }
+
+  if (typeof JSZip !== 'undefined') {
+    try {
+      const packed = await getFileBlob(sandboxFilesZipUrl(orgId, conversationId, path));
+      const archive = await JSZip.loadAsync(await packed.arrayBuffer());
+      const names = Object.keys(archive.files).filter((name) => !archive.files[name].dir);
+      if (names.length === 1) return await archive.file(names[0]).async('blob');
+      attempts.push(`sandbox ZIP: ${names.length} files where one was expected`);
+    } catch (error) {
+      failed('sandbox ZIP', error);
+    }
+  }
+
+  try {
+    if (lookup.session === undefined) {
+      lookup.session = '';
+      lookup.session = await findConversationCodeSession(orgId, conversationId);
+    }
+    if (lookup.session) return await getCodeSessionFile(orgId, lookup.session, path);
+  } catch (error) {
+    failed('Code session', error);
+  }
+
+  const error = new Error(attempts.join('; '));
+  error.status = -1;
+  throw error;
+}
+
 // After this many refusals in a row with no success at all, stop asking: the
-// address is wrong for this account or the feature is off, and an account of
-// thousands of chats should not pay for a failed request per file.
+// addresses are wrong for this account or the feature is off, and an account of
+// thousands of chats should not pay for failed requests on every file.
 var DMT_SANDBOX_GIVE_UP_AFTER = 8;
 var dmtSandboxStats = { served: 0, refusedInARow: 0 };
 
-// Fetch the bytes of every file the conversation handed over from its sandbox
-// and keep them on the conversation object, where extractArtifactFiles picks
-// them up. Call it once after fetching a conversation, before building its
-// export. Resolves with { wanted, fetched }.
+// Download the files Claude made that the conversation names but does not
+// hold, and keep them on the conversation object for extractArtifactFiles:
+//   - files in the sandbox's outputs folder
+//   - files stored under an ID of their own (attached to a reply, sent by
+//     Claude, or returned by a tool as an image)
+// Never throws for a file that cannot be had: that file is listed as missing.
+// Resolves with { wanted, fetched }.
 async function attachSandboxFiles(orgId, data, conversationId) {
   const id = (data && data.uuid) || conversationId;
-  const wanted = findConversationArtifacts(data).files.filter((file) => file.path.startsWith(DMT_SANDBOX_OUTPUTS));
+  const found = findConversationArtifacts(data);
+  const wanted = found.files.filter((file) => file.path.startsWith(DMT_SANDBOX_OUTPUTS));
   const fetched = new Map();
   const refused = new Map();
-  if (wanted.length > 0 && orgId && id) {
+  const storedFetched = new Map();
+  const storedRefused = new Map();
+
+  if (orgId && id) {
+    const lookup = {};
     for (const file of wanted) {
       if (dmtSandboxStats.served === 0 && dmtSandboxStats.refusedInARow >= DMT_SANDBOX_GIVE_UP_AFTER) {
         refused.set(file.path, 'claude.ai is not serving sandbox files for this account');
         continue;
       }
       try {
-        fetched.set(file.path, await getFileBlob(sandboxFileUrl(orgId, id, file.path)));
+        fetched.set(file.path, await fetchSandboxFile(orgId, id, file.path, lookup));
         dmtSandboxStats.served++;
         dmtSandboxStats.refusedInARow = 0;
       } catch (error) {
         if (error.cancelled) throw error;
         dmtSandboxStats.refusedInARow++;
-        refused.set(file.path, `claude.ai did not serve the file from the sandbox (${error.message})`);
+        refused.set(file.path, `claude.ai did not serve the file (${error.message})`);
       }
     }
+
+    for (const item of found.stored) {
+      const attempts = [];
+      for (const candidate of fileDownloadCandidates(orgId, item.file)) {
+        try {
+          const blob = await getFileBlob(candidate.url);
+          storedFetched.set(item.fileUuid, { blob, fidelity: candidate.fidelity, source: candidate.source });
+          break;
+        } catch (error) {
+          if (error.cancelled) throw error;
+          attempts.push(`${candidate.source}: ${error.message}`);
+        }
+      }
+      if (!storedFetched.has(item.fileUuid)) storedRefused.set(item.fileUuid, `Tried ${attempts.join('; ')}`);
+    }
   }
+
   // Not enumerable: a JSON export of the conversation must not carry them
   Object.defineProperty(data, '__dmtSandboxFiles', { value: fetched, configurable: true });
   Object.defineProperty(data, '__dmtSandboxErrors', { value: refused, configurable: true });
-  return { wanted: wanted.length, fetched: fetched.size };
+  Object.defineProperty(data, '__dmtStoredFiles', { value: storedFetched, configurable: true });
+  Object.defineProperty(data, '__dmtStoredErrors', { value: storedRefused, configurable: true });
+  return { wanted: wanted.length + found.stored.length, fetched: fetched.size + storedFetched.size };
 }
 
 // What to write beside a conversation's artifacts: nothing while every one is
@@ -250,6 +331,8 @@ function countArtifactRecords(records) {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     sandboxFileUrl,
+    sandboxFilesZipUrl,
+    fetchSandboxFile,
     attachSandboxFiles,
     artifactRecordsWorthListing,
     countArtifactRecords,

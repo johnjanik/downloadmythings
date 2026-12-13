@@ -787,8 +787,8 @@ describe('findConversationArtifacts', () => {
   });
 
   it('copes with a conversation that has no messages, or only plain text', () => {
-    expect(findConversationArtifacts({})).toEqual({ artifacts: [], files: [] });
-    expect(findConversationArtifacts({ chat_messages: [{ uuid: 'x', text: 'hello' }] })).toEqual({ artifacts: [], files: [] });
+    expect(findConversationArtifacts({})).toEqual({ artifacts: [], files: [], stored: [] });
+    expect(findConversationArtifacts({ chat_messages: [{ uuid: 'x', text: 'hello' }] })).toEqual({ artifacts: [], files: [], stored: [] });
     expect(extractArtifactFiles({ chat_messages: [] }).records).toEqual([]);
   });
 });

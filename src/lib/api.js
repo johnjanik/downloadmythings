@@ -49,12 +49,12 @@ async function fetchWithRetry(url, init) {
   }
 }
 
-async function apiGet(path) {
+async function apiGet(path, extraHeaders) {
   let response;
   try {
     response = await fetchWithRetry(`${DMT_CLAUDE_ORIGIN}${path}`, {
       credentials: 'include',
-      headers: { Accept: 'application/json' }
+      headers: { Accept: 'application/json', ...(extraHeaders || {}) }
     });
   } catch (cause) {
     if (cause.cancelled || cause.name === 'AbortError') throw cancelledError();
@@ -73,7 +73,7 @@ async function apiGet(path) {
 // Fetch a file's bytes. Accepts a path or a URL taken from an API response, but
 // only ever talks to claude.ai: anything pointing elsewhere is refused, so the
 // session is never sent to another host.
-async function apiGetBlob(pathOrUrl) {
+async function apiGetBlob(pathOrUrl, extraHeaders) {
   let url;
   try {
     url = new URL(pathOrUrl, DMT_CLAUDE_ORIGIN);
@@ -88,7 +88,7 @@ async function apiGetBlob(pathOrUrl) {
 
   let response;
   try {
-    response = await fetchWithRetry(url.href, { credentials: 'include' });
+    response = await fetchWithRetry(url.href, extraHeaders ? { credentials: 'include', headers: extraHeaders } : { credentials: 'include' });
   } catch (cause) {
     if (cause.cancelled || cause.name === 'AbortError') throw cancelledError();
     const error = new Error(t('Could not reach claude.ai ({0})', cause.message));
@@ -248,7 +248,9 @@ function isRelayWorthTrying(error) {
 var dmtPreferRelay = false;
 
 // Try the direct call; if it is refused, retry once through a claude.ai tab.
-async function directOrRelay(direct, action, data, pick) {
+// `anyFailure` retries through the tab whatever the direct call's failure was:
+// for addresses that may answer a call from outside the page in their own way.
+async function directOrRelay(direct, action, data, pick, anyFailure) {
   if (dmtPreferRelay && canRelayThroughTab()) {
     try {
       return pick(await relayToClaudeTab(action, data));
@@ -260,12 +262,13 @@ async function directOrRelay(direct, action, data, pick) {
   try {
     return await direct();
   } catch (directError) {
-    if (!canRelayThroughTab() || !isRelayWorthTrying(directError)) throw directError;
+    if (directError.cancelled || !canRelayThroughTab() || !(anyFailure || isRelayWorthTrying(directError))) throw directError;
     try {
       const result = pick(await relayToClaudeTab(action, data));
       dmtPreferRelay = true;
       return result;
     } catch (relayError) {
+      if (!isRelayWorthTrying(directError)) throw directError; // not a sign-in problem: say what claude.ai said
       const error = new Error(
         t('{0}. Sign in to claude.ai in this browser, then try again.', directError.message)
       );
@@ -380,6 +383,96 @@ async function getUsage(orgId) {
   );
 }
 
+// --- Claude Code on the web --------------------------------------------------
+// Sessions at claude.ai/code are served under /v1/ on claude.ai, with the
+// headers the Code page itself sends. Like the rest, these addresses are
+// undocumented and read-only here.
+
+var DMT_CODE_HEADERS = {
+  'anthropic-version': '2023-06-01',
+  'anthropic-beta': 'ccr-byoc-2025-07-29',
+  'anthropic-client-feature': 'ccr'
+};
+var DMT_CODE_PAGE_LIMIT = 200; // pages per listing: a guard against an answer that never ends
+
+function codeHeaders(orgId) {
+  return { ...DMT_CODE_HEADERS, 'x-organization-uuid': orgId };
+}
+
+// The only addresses the Code calls may reach
+function isCodePath(path) {
+  return typeof path === 'string' && /^\/v1\/(code\/)?sessions(\/|\?|$)/.test(path);
+}
+
+async function codeGet(orgId, path) {
+  if (!isCodePath(path)) throw new Error(t('Not a claude.ai address'));
+  return directOrRelay(
+    () => apiGet(path, codeHeaders(orgId)),
+    'codeGet',
+    { orgId, path },
+    (response) => response.body,
+    true
+  );
+}
+
+function codeSessionId(session) {
+  return (session && (session.id || session.session_id || session.uuid)) || '';
+}
+
+// Follow a listing page by page: { data, has_more, last_id }
+async function codeListAll(orgId, basePath, pageSize) {
+  const items = [];
+  let after = '';
+  for (let page = 0; page < DMT_CODE_PAGE_LIMIT; page++) {
+    const join = basePath.includes('?') ? '&' : '?';
+    const body = await codeGet(orgId, `${basePath}${join}limit=${pageSize}${after ? `&after_id=${encodeURIComponent(after)}` : ''}`);
+    const data = Array.isArray(body) ? body : ((body && Array.isArray(body.data)) ? body.data : []);
+    items.push(...data);
+    const next = body && !Array.isArray(body) && body.has_more ? body.last_id : '';
+    if (!next || next === after || data.length === 0) break;
+    after = next;
+  }
+  return items;
+}
+
+// Every Claude Code session of the account, newest first as claude.ai lists them
+async function listCodeSessions(orgId) {
+  return codeListAll(orgId, '/v1/sessions', 100);
+}
+
+async function getCodeSession(orgId, sessionId) {
+  return codeGet(orgId, `/v1/sessions/${encodeURIComponent(sessionId)}`);
+}
+
+// A session's events, oldest first: what was asked, what Claude said and did
+async function listCodeSessionEvents(orgId, sessionId) {
+  return codeListAll(orgId, `/v1/sessions/${encodeURIComponent(sessionId)}/events`, 1000);
+}
+
+// A chat whose tools ran as Claude Code keeps its files in a Code session
+// tagged with the chat's ID. Resolves with that session's ID, or ''.
+async function findConversationCodeSession(orgId, conversationId) {
+  const tag = encodeURIComponent(`bard-conversation:${conversationId}`);
+  const body = await codeGet(orgId, `/v1/code/sessions?tags=${tag}&statuses=active&statuses=paused&statuses=failed&statuses=archived&limit=10`);
+  const data = (body && Array.isArray(body.data)) ? body.data : [];
+  return codeSessionId(data[0]);
+}
+
+function codeSessionFilePath(sessionId, path) {
+  return `/v1/code/sessions/${encodeURIComponent(sessionId)}/file?path=${encodeURIComponent(path)}`;
+}
+
+// A file synced from a Code session's environment, as a Blob
+async function getCodeSessionFile(orgId, sessionId, path) {
+  const address = codeSessionFilePath(sessionId, path);
+  return directOrRelay(
+    () => apiGetBlob(address, codeHeaders(orgId)),
+    'getFileBlob',
+    { path: address, orgId, code: true },
+    (response) => dataUrlToBlob(response.dataUrl)
+  );
+}
+
 // --- Calls that change the account ------------------------------------------
 // Everything above only reads. These two write, and only when the user has
 // confirmed the action in the panel (see lib/manage.js).
@@ -432,6 +525,17 @@ if (typeof module !== 'undefined' && module.exports) {
     dmtRetry,
     apiSend,
     getUsage,
+    DMT_CODE_HEADERS,
+    codeHeaders,
+    isCodePath,
+    codeGet,
+    codeSessionId,
+    listCodeSessions,
+    getCodeSession,
+    listCodeSessionEvents,
+    findConversationCodeSession,
+    codeSessionFilePath,
+    getCodeSessionFile,
     deleteConversation,
     moveConversationsToProject,
     setRequestSignal,

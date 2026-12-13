@@ -184,7 +184,7 @@ describe('exportEverything', () => {
     expect(result.cancelled).toBe(false);
     expect(result.parts).toHaveLength(1);
     expect(result.parts[0]).toMatch(/^downloadmythings-everything-\d{8}-\d{6}\.zip$/);
-    expect(result.counts).toEqual({ projects: 2, projectChats: 1, knowledgeFiles: 1, otherChats: 2, problems: 0 });
+    expect(result.counts).toEqual({ codeSessions: 0, projects: 2, projectChats: 1, knowledgeFiles: 1, otherChats: 2, problems: 0 });
 
     const { archive, names } = await entriesOf(saved[0]);
     expect(names).toEqual([
@@ -204,7 +204,7 @@ describe('exportEverything', () => {
     expect(manifest.otherChats.map((c) => c.name)).toEqual(['Loose ends', 'From a deleted project']);
     // The stand-in has no memory endpoint: that is recorded, not treated as a failure
     expect(manifest.memory).toBeNull();
-    expect(manifest.notIncluded.map((item) => item.what)).toEqual(['memory', 'styles']);
+    expect(manifest.notIncluded.map((item) => item.what)).toEqual(['Claude Code sessions', 'memory', 'styles']);
     expect(manifest.failures).toEqual([]);
   });
 

@@ -178,6 +178,12 @@
         <button class="btn primary" id="downloadChat">Download this chat</button>
       </section>
 
+      <section class="card" id="codeSessionCard" hidden>
+        <div class="eyebrow">Open Code session</div>
+        <div class="context-name" id="codeSessionName"></div>
+        <button class="btn primary" id="downloadCodeSession">Download this session</button>
+      </section>
+
       <section class="card" id="projectCard">
         <div class="eyebrow">Project</div>
         <div class="context-row">
@@ -287,8 +293,15 @@
 
       <section class="card">
         <h2>Export everything</h2>
-        <p>Your whole account: every project with its instructions, files and chats, and every other chat. Large accounts are saved as several ZIP files.</p>
+        <p>Your whole account: every project with its instructions, files and chats, every other chat, and every Claude Code session. Large accounts are saved as several ZIP files.</p>
         <button class="btn primary" id="everythingButton" disabled>Export everything</button>
+      </section>
+
+      <section class="card" id="codeCard">
+        <h2>Claude Code</h2>
+        <p>Every session from Claude Code on the web: what you asked, what Claude said and did, the pages it published and the files it wrote or sent you.</p>
+        <div class="hint" id="codeCount"></div>
+        <button class="btn primary" id="codeButton" disabled>Download Code sessions</button>
       </section>
 
       <section class="card" id="syncCard" hidden>
@@ -409,6 +422,7 @@
   <script src="lib/files.js"></script>
   <script src="lib/exporter.js"></script>
   <script src="lib/projects.js"></script>
+  <script src="lib/code.js"></script>
   <script src="lib/account.js"></script>
   <script src="lib/search.js"></script>
   <script src="lib/sync.js"></script>

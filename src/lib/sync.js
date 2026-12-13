@@ -23,7 +23,7 @@ if (typeof module !== 'undefined' && module.exports && typeof collectProject ===
   Object.assign(
     globalThis,
     require('./utils.js'), require('./store.js'), require('./api.js'),
-    require('./files.js'), require('./exporter.js'), require('./projects.js')
+    require('./files.js'), require('./exporter.js'), require('./projects.js'), require('./code.js')
   );
 }
 
@@ -94,7 +94,7 @@ async function fsRemove(dir, path) {
 // ---------------------------------------------------------------- index
 
 function emptySyncIndex() {
-  return { version: 1, updatedAt: null, projects: {}, instructions: {}, knowledge: {}, chats: {} };
+  return { version: 1, updatedAt: null, projects: {}, instructions: {}, knowledge: {}, chats: {}, code: {} };
 }
 
 async function readSyncIndex(dir) {
@@ -349,6 +349,43 @@ async function syncAccountToFolder(orgId, dir, projects, conversations, options,
       }
       if (i + DMT_BULK_BATCH_SIZE < wanted.length && !isCancelled()) {
         await new Promise((resolve) => setTimeout(resolve, DMT_BULK_BATCH_PAUSE_MS));
+      }
+    }
+  }
+
+  // ---- 3. Claude Code sessions, each in a folder of its own under Code/
+  if (o.includeCode) {
+    let sessions = [];
+    try {
+      sessions = Array.isArray((options || {}).codeSessions)
+        ? options.codeSessions
+        : pickCodeSessions(await listCodeSessions(orgId), (options || {}).dateFrom, (options || {}).dateTo);
+    } catch (error) {
+      if (error.cancelled) return finish(true);
+      fail('Claude Code sessions', 'the list of sessions', error);
+    }
+    const taken = new Set(Object.values(index.code).map((entry) => entry.folder.toLowerCase()));
+    for (let i = 0; i < sessions.length; i++) {
+      if (isCancelled()) return finish(true);
+      const session = sessions[i];
+      const id = codeSessionId(session);
+      const known = index.code[id];
+      const updatedAt = session.updated_at || '';
+      // A session with no date cannot be told from a changed one: read it again
+      if (known && updatedAt && known.updatedAt === updatedAt && known.signature === signature) {
+        counts.unchanged++;
+        continue;
+      }
+      report(t('Code session {0} of {1}', i + 1, sessions.length), percent());
+      try {
+        const folder = known ? known.folder : uniqueFilename(sanitizeFilename(codeSessionTitle(session)), '', taken);
+        const collected = await collectCodeSession(orgId, session, o, `Code/${folder}/`);
+        for (const entry of collected.entries) await fsWriteFile(dir, entry.path, entry.content);
+        index.code[id] = { folder, updatedAt, signature };
+        counts.written++;
+      } catch (error) {
+        if (error.cancelled) return finish(true);
+        fail('Claude Code session', codeSessionTitle(session), error);
       }
     }
   }

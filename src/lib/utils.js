@@ -865,7 +865,46 @@ function findConversationArtifacts(data) {
     const twin = files.find((file) => !file.otherBranch && file.path.split('/').pop() === path.split('/').pop());
     kept.push({ path, content: twin ? twin.content : null, incomplete: twin ? twin.incomplete : false, otherBranch: false });
   }
-  return { artifacts, files: kept };
+  return { artifacts, files: kept, stored: findStoredAssistantFiles(messages) };
+}
+
+// Files Claude made that claude.ai stores under an ID of their own:
+//   message      a file attached to one of Claude's replies
+//   sent         a file Claude sent with its file-sending tool
+//   tool-image   an image one of Claude's tools returned (a chart it drew, say)
+// Returns [{ fileUuid, name, source, file }]; `file` is shaped like an API file
+// entry, for fileDownloadCandidates.
+function findStoredAssistantFiles(messages) {
+  const stored = [];
+  const seen = new Set();
+  const add = (fileUuid, name, source, file) => {
+    if (typeof fileUuid !== 'string' || !fileUuid || seen.has(fileUuid)) return;
+    seen.add(fileUuid);
+    stored.push({ fileUuid, name: name || '', source, file });
+  };
+  for (const message of messages || []) {
+    if (!message) continue;
+    if (message.sender === 'assistant') {
+      for (const file of [].concat(message.files_v2 || [], message.files || [])) {
+        if (file) add(file.file_uuid || file.uuid, file.file_name, 'message', file);
+      }
+    }
+    for (const block of Array.isArray(message.content) ? message.content : []) {
+      if (!block) continue;
+      for (const delivery of Array.isArray(block.file_deliveries) ? block.file_deliveries : []) {
+        if (!delivery) continue;
+        const name = String(delivery.path || '').split('/').pop();
+        add(delivery.file_uuid, name, 'sent', { file_uuid: delivery.file_uuid, file_name: name });
+      }
+      if (block.type !== 'tool_result' || !Array.isArray(block.content)) continue;
+      for (const item of block.content) {
+        if (item && item.type === 'image' && item.file_uuid) {
+          add(item.file_uuid, '', 'tool-image', { file_uuid: item.file_uuid, preview_url: item.preview_url, thumbnail_url: item.thumbnail_url });
+        }
+      }
+    }
+  }
+  return stored;
 }
 
 // The files a conversation's artifacts become. Each item is
@@ -943,6 +982,40 @@ function extractArtifactFiles(data, artifactFormat = 'original') {
         fidelity: 'missing',
         sandboxPath: file.path,
         note: (refused && refused.get(file.path)) || 'The file exists only in Claude\'s sandbox and was not downloaded'
+      });
+    }
+  }
+
+  // Files stored under an ID of their own: see attachSandboxFiles for the download
+  const storedFetched = (data && data.__dmtStoredFiles) || null;  // Map of file ID -> { blob, fidelity }
+  const storedRefused = (data && data.__dmtStoredErrors) || null; // Map of file ID -> reason
+  const storedNotes = {
+    message: 'A file Claude attached to its reply',
+    sent: 'A file Claude sent you',
+    'tool-image': 'An image one of Claude\'s tools returned'
+  };
+  let images = 0;
+  for (const item of found.stored) {
+    const got = storedFetched && storedFetched.get(item.fileUuid);
+    let name = item.name;
+    if (!name) {
+      images++;
+      const mediaType = got && got.blob && got.blob.type ? String(got.blob.type).split(';')[0].trim().toLowerCase() : '';
+      const extensions = typeof DMT_MEDIA_TYPE_EXTENSIONS !== 'undefined' ? DMT_MEDIA_TYPE_EXTENSIONS : {};
+      name = `image-${images}.${extensions[mediaType] || 'png'}`;
+    }
+    const filename = unique(name.replace(/[<>:"/\\|?*]/g, '_'));
+    if (got) {
+      add({ filename, content: got.blob, kind: 'file', fidelity: got.fidelity, sandboxPath: null, fileUuid: item.fileUuid, note: storedNotes[item.source] || '' });
+    } else {
+      add({
+        filename,
+        content: null,
+        kind: 'file',
+        fidelity: 'missing',
+        sandboxPath: null,
+        fileUuid: item.fileUuid,
+        note: (storedRefused && storedRefused.get(item.fileUuid)) || 'claude.ai stores this file, and it was not downloaded'
       });
     }
   }
@@ -1414,6 +1487,7 @@ if (typeof module !== 'undefined' && module.exports) {
     convertArtifactFormat,
     extractArtifactFiles,
     findConversationArtifacts,
+    findStoredAssistantFiles,
     sandboxOutputPaths,
     DMT_SANDBOX_OUTPUTS,
     DEFAULT_MODEL_TIMELINE,
