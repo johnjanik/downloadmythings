@@ -266,7 +266,9 @@ describe('collectProject', () => {
       ['handbook.pdf', 'original', 'files/handbook.pdf'],
       ['budget.xlsx', 'missing', null],
     ]);
-    expect(manifest.chats).toEqual([{ uuid: 'c-1', name: 'Kickoff', path: 'chats/Kickoff.md', updatedAt: '2026-02-01T00:00:00Z', artifacts: 1 }]);
+    expect(manifest.chats).toMatchObject([{ uuid: 'c-1', name: 'Kickoff', path: 'chats/Kickoff.md', updatedAt: '2026-02-01T00:00:00Z', artifacts: 1 }]);
+    // every artifact is recorded with how it was obtained
+    expect(manifest.chats[0].artifactFiles.map((record) => [record.kind, record.fidelity, record.path.startsWith('artifacts/Kickoff/')])).toEqual([['artifact', 'original', true]]);
     expect(manifest.failures).toEqual([]);
 
     const saved = JSON.parse(entries.find((e) => e.path === 'Alpha/manifest.json').content);
@@ -381,11 +383,23 @@ describe('summary line', () => {
       knowledge: 4,
       byFidelity: { 'original': 2, 'extracted-text': 1, 'missing': 1 },
       chats: 3,
+      artifacts: 0,
+      artifactsMissing: 0,
       attachments: 0,
       attachmentsMissing: 0,
       failures: 1,
       hasInstructions: 1,
     });
+  });
+
+  it('counts artifacts and the sandbox files that could not be had', () => {
+    const withArtifacts = [{
+      instructions: null, knowledge: [], failures: [],
+      chats: [{ artifactFiles: [{ fidelity: 'original' }, { fidelity: 'reconstructed' }, { fidelity: 'missing' }] }, { artifactFiles: [{ fidelity: 'original' }] }, {}],
+    }];
+    const summary = summarizeProjectManifests(withArtifacts);
+    expect(summary).toMatchObject({ chats: 3, artifacts: 3, artifactsMissing: 1 });
+    expect(describeProjectExport(summary)).toBe('1 project: 3 chats, 3 artifacts, 1 file Claude made could not be downloaded');
   });
 
   it('reads as a sentence', () => {

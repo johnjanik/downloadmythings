@@ -71,7 +71,7 @@ function dmtButtonPositionFromRect(rect, viewport) {
   var BUTTON_ID = 'dmt-page-button';
   var NOTE_ID = 'dmt-page-button-note';
   var FONT = '600 13px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif';
-  var DEFAULT_OPTIONS = { format: 'markdown', includeMetadata: true };
+  var DEFAULT_OPTIONS = { format: 'markdown', includeMetadata: true, extractArtifacts: true };
   var enabled = true;
   var busy = false;
   var position = dmtButtonPosition(null);
@@ -371,6 +371,8 @@ function dmtButtonPositionFromRect(rect, viewport) {
     var orgId = await detectOrgId();
     var stored = await storageGet('local', ['exportOptions']);
     var options = stored.exportOptions || DEFAULT_OPTIONS;
+    // Settings stored before artifacts were saved by default carry "off", which nobody chose (see panel.js)
+    if (options.artifactFilesRule !== 2) options = Object.assign({}, options, { extractArtifacts: true });
 
     if (target.kind === 'conversation') {
       if (options.format === 'pdf') {

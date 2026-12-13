@@ -105,9 +105,11 @@ async function exportEverything(orgId, projects, conversations, options, hooks) 
       try {
         if (fetchError) throw fetchError;
         data.model = inferModel(data);
+        if (o.extractArtifacts || o.flattenArtifacts) await attachSandboxFiles(orgId, data, conv.uuid);
         const plan = planBulkConversation(data, conv, o, usedNames);
         const entries = plan.entries.map((entry) => ({ path: `Chats/${entry.path}`, content: entry.content }));
         const record = { uuid: conv.uuid, name: conv.name || '', updatedAt: conv.updated_at || null };
+        if ((plan.artifactRecords || []).length > 0) record.artifactFiles = plan.artifactRecords;
 
         if (o.includeAttachments && listConversationAttachments(data).length > 0) {
           const name = plan.name || uniqueFilename(sanitizeFilename(conv.name || conv.uuid), '', usedNames);

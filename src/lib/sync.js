@@ -324,6 +324,7 @@ async function syncAccountToFolder(orgId, dir, projects, conversations, options,
 
           await fsWriteFile(dir, path, rendered.content);
           if (o.extractArtifacts || o.flattenArtifacts) {
+            await attachSandboxFiles(orgId, data, conv.uuid);
             for (const artifact of extractArtifactFiles(data, o.artifactFormat)) {
               await fsWriteFile(dir, `${base}artifacts/${name}/${artifact.filename}`, artifact.content);
             }

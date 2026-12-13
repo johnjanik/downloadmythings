@@ -41,9 +41,20 @@ const full = (c, withArtifact) => ({
       files: c.uuid === IDS[0] ? [{ file_uuid: 'f1', file_name: 'handbook.pdf', file_kind: 'document' }] : [],
       attachments: c.uuid === IDS[0] ? [{ file_name: 'pasted.txt', extracted_content: 'pasted words' }] : [],
     },
-    { uuid: 'm2', parent_message_uuid: 'm1', sender: 'assistant', content: [{ type: 'text', text: 'Answer. ' + (withArtifact ? '<antArtifact identifier="a" type="application/vnd.ant.code" language="python" title="script">print(1)</antArtifact>' : HOSTILE_MARKDOWN) }] },
+    {
+      uuid: 'm2', parent_message_uuid: 'm1', sender: 'assistant',
+      content: [
+        { type: 'text', text: 'Answer. ' + (withArtifact ? '<antArtifact identifier="a" type="application/vnd.ant.code" language="python" title="script">print(1)</antArtifact>' : HOSTILE_MARKDOWN) },
+        // Only the second conversation ran code: one file left in the outputs folder, whose bytes only claude.ai holds
+        ...(c.uuid === IDS[1] ? [
+          { type: 'tool_use', name: 'bash_tool', input: { command: 'python plot.py && cp chart.png /mnt/user-data/outputs/chart.png' } },
+          { type: 'tool_use', name: 'present_files', input: { filepaths: ['/mnt/user-data/outputs/chart.png'] } },
+        ] : []),
+      ],
+    },
   ],
 });
+const CHART_BYTES = Buffer.from('\x89PNG stand-in chart');
 
 // Stand-in project: one file of each kind a real project tends to hold
 const PDF_BYTES = Buffer.from('%PDF-1.7 stand-in handbook');
@@ -131,6 +142,9 @@ const check = (name, ok, detail) => { results.push({ name, ok }); console.log(`$
     if (/\/projects\/p2\/(docs|files)$/.test(url.pathname)) return json([]);
     if (url.pathname === `/api/organizations/${ORG}/files/f1/contents`) return bin(PDF_BYTES, 'application/pdf');
     if (url.pathname === `/api/${ORG}/files/f2/preview`) return bin(WEBP_BYTES, 'image/webp');
+    if (url.pathname === `/api/organizations/${ORG}/conversations/${IDS[1]}/wiggle/download-file` && url.searchParams.get('path') === '/mnt/user-data/outputs/chart.png') {
+      return bin(CHART_BYTES, 'image/png');
+    }
     const m = url.pathname.match(/chat_conversations\/([a-f0-9-]+)$/);
     if (m) { const c = list.find((x) => x.uuid === m[1]); if (c) return json(full(c, c.uuid !== IDS[2])); }
     return route.fulfill({ status: 404, contentType: 'application/json', body: '{}' });
@@ -178,7 +192,13 @@ const check = (name, ok, detail) => { results.push({ name, ok }); console.log(`$
   check('bulk export ZIP uses the new brand in its filename', /^downloadmythings-export-\d{8}-\d{6}\.zip$/.test(f2.name), f2.name);
   check('same-titled chats get separate folders', names.includes('Trip plan/Trip plan.md') && names.includes('Trip plan (2)/Trip plan (2).md'));
   check('artifacts land in an artifacts/ subfolder', names.includes('Trip plan/artifacts/script.py'));
-  check('unsafe title characters are replaced', names.includes('Budget_ Q4_Q1_/Budget_ Q4_Q1_.md'));
+  check('a chat with no artifacts stays a single file, with unsafe title characters replaced', names.includes('Budget_ Q4_Q1_.md'));
+  const chart = zip.file('Trip plan/artifacts/chart.png'); // the newer of the two same-titled chats is listed first
+  const listed = JSON.parse(await zip.file('artifacts.json').async('string'));
+  check('a file Claude made with code is downloaded from the sandbox, byte for byte',
+    !!chart && (await chart.async('nodebuffer')).equals(CHART_BYTES)
+      && listed.some((r) => r.path === 'Trip plan/artifacts/chart.png' && r.sandboxPath === '/mnt/user-data/outputs/chart.png' && r.fidelity === 'original'),
+    JSON.stringify(listed));
   const md = await zip.file('Trip plan/Trip plan.md').async('string');
   check('markdown transcript has the question', md.includes('Question in aaaaaaaa'));
   await browse.waitForFunction(() => /\(0 new\/updated\)/.test(document.getElementById('stats').textContent), null, { timeout: 5000 });
@@ -191,7 +211,7 @@ const check = (name, ok, detail) => { results.push({ name, ok }); console.log(`$
   const [d3] = await Promise.all([browse.waitForEvent('download'), browse.locator('#exportAllBtn').click()]);
   const f3 = await readDownload(d3);
   const names3 = Object.keys((await JSZip.loadAsync(f3.data)).files).filter((n) => !n.endsWith('/')).sort();
-  check('artifacts-only export', /^downloadmythings-artifacts-/.test(f3.name) && names3.join('|') === 'Artifacts/Trip plan (2)_script.py|Artifacts/Trip plan_script.py', `${f3.name} ${JSON.stringify(names3)}`);
+  check('artifacts-only export', /^downloadmythings-artifacts-/.test(f3.name) && names3.join('|') === 'Artifacts/Trip plan (2)_script.py|Artifacts/Trip plan_chart.png|Artifacts/Trip plan_script.py|artifacts.json', `${f3.name} ${JSON.stringify(names3)}`);
 
   // --- 5. Relay fallback: extension-page calls are refused, a claude.ai tab is open
   const claude = await context.newPage(); watch(claude, 'claude tab');
@@ -286,8 +306,12 @@ const check = (name, ok, detail) => { results.push({ name, ok }); console.log(`$
     JSON.stringify(dropdowns.map((d) => [d.id, d.rowOpaque, d.controlOpaque, Math.round(d.contrast * 10) / 10])));
 
   const [p1] = await Promise.all([panel.waitForEvent('download'), panel.locator('#downloadChat').click()]);
-  const chatFile = await readDownload(p1);
-  check('"Download this chat" saves Markdown from the panel itself', chatFile.name === 'Trip plan.md' && chatFile.data.toString().includes('Question in'), chatFile.name);
+  const chatFile = await unzip(p1);
+  check('"Download this chat" saves the chat and its artifact from the panel itself',
+    chatFile.name === 'Trip plan.zip' && JSON.stringify(chatFile.files) === JSON.stringify(['Trip plan.md', 'artifacts/script.py'])
+      && (await chatFile.archive.file('Trip plan.md').async('string')).includes('Question in')
+      && (await chatFile.archive.file('artifacts/script.py').async('string')) === 'print(1)',
+    `${chatFile.name} ${JSON.stringify(chatFile.files)}`);
 
   const [p2] = await Promise.all([panel.waitForEvent('download'), panel.locator('#downloadProject').click()]);
   const whole = await unzip(p2);
@@ -338,7 +362,7 @@ const check = (name, ok, detail) => { results.push({ name, ok }); console.log(`$
   // Obsidian front matter on Markdown chats
   await panel.check('#frontMatter');
   const [pfm] = await Promise.all([panel.waitForEvent('download'), panel.locator('#downloadChat').click()]);
-  const withFrontMatter = (await readDownload(pfm)).data.toString();
+  const withFrontMatter = await (await unzip(pfm)).archive.file('Trip plan.md').async('string');
   check('front matter puts title, dates and link at the top of a Markdown chat',
     withFrontMatter.startsWith('---\ntitle: "Trip plan"\n') && withFrontMatter.includes(`source: "https://claude.ai/chat/${IDS[0]}"`) && withFrontMatter.includes('\n---\n\n# Trip plan'),
     withFrontMatter.slice(0, 80));
@@ -358,7 +382,7 @@ const check = (name, ok, detail) => { results.push({ name, ok }); console.log(`$
   const accountManifest = JSON.parse(await everything.archive.file('manifest.json').async('string'));
   check('"Export everything" saves every project and every other chat in one ZIP',
     /^downloadmythings-everything-\d{8}-\d{6}\.zip$/.test(everything.name)
-      && ['Projects/Alpha project/instructions.md', 'Projects/Alpha project/chats/Trip plan.md', 'Projects/Beta/manifest.json', 'Chats/Trip plan.md', 'Chats/Budget_ Q4_Q1_.md', 'memory.json', 'manifest.json'].every((n) => everything.files.includes(n)),
+      && ['Projects/Alpha project/instructions.md', 'Projects/Alpha project/chats/Trip plan.md', 'Projects/Alpha project/artifacts/Trip plan/script.py', 'Projects/Beta/manifest.json', 'Chats/Trip plan/Trip plan.md', 'Chats/Trip plan/artifacts/script.py', 'Chats/Trip plan/artifacts/chart.png', 'Chats/Budget_ Q4_Q1_.md', 'memory.json', 'manifest.json'].every((n) => everything.files.includes(n)),
     `${everything.name} ${JSON.stringify(everything.files)}`);
   check('the account manifest counts what was saved and names what was not',
     accountManifest.counts.projects === 2 && accountManifest.counts.otherChats === 2 && accountManifest.memory === 'memory.json'
@@ -482,7 +506,7 @@ const check = (name, ok, detail) => { results.push({ name, ok }); console.log(`$
   const [p7] = await Promise.all([panel.waitForEvent('download'), panel.locator('#libraryExport').click()]);
   const picked = await unzip(p7);
   check('library exports the selected chats as one ZIP',
-    /^downloadmythings-export-/.test(picked.name) && JSON.stringify(picked.files) === JSON.stringify(['Budget_ Q4_Q1_.md', 'Trip plan (2).md', 'Trip plan.md']),
+    /^downloadmythings-export-/.test(picked.name) && JSON.stringify(picked.files) === JSON.stringify(['Budget_ Q4_Q1_.md', 'Trip plan (2)/Trip plan (2).md', 'Trip plan (2)/artifacts/chart.png', 'Trip plan (2)/artifacts/script.py', 'Trip plan/Trip plan.md', 'Trip plan/artifacts/script.py', 'artifacts.json']),
     JSON.stringify(picked.files));
   await panel.waitForFunction(() => document.getElementById('progressCard').hidden);
 
@@ -644,7 +668,7 @@ const check = (name, ok, detail) => { results.push({ name, ok }); console.log(`$
   check('the file claude.ai would not serve is reported, not silently dropped',
     !pnames.some((n) => n.includes('budget')) && /tried/i.test(pm.knowledge.find((r) => r.name === 'budget.xlsx').note || ''));
   const toast = (await browse.locator('#toast').textContent()).trim();
-  check('the summary names each fidelity', toast === 'Exported 1 project: 5 knowledge files (2 original, 1 extracted-text, 1 preview, 1 missing), 1 chat', toast);
+  check('the summary names each fidelity', toast === 'Exported 1 project: 5 knowledge files (2 original, 1 extracted-text, 1 preview, 1 missing), 1 chat, 1 artifact', toast);
 
   const [d7] = await Promise.all([browse.waitForEvent('download'), browse.locator('#exportAllBtn').click()]);
   const f7 = await readDownload(d7);
@@ -870,7 +894,7 @@ const check = (name, ok, detail) => { results.push({ name, ok }); console.log(`$
   const copyZip = await unzip(pCopy);
   await manage.waitForFunction(() => /^Deleted/.test(document.getElementById('notice').textContent), null, { timeout: 15000 });
   check('confirmed, a copy is saved first and only the ticked chats are deleted',
-    JSON.stringify(copyZip.files) === JSON.stringify(['Old notes.md', 'Scratch.md'])
+    JSON.stringify(copyZip.files) === JSON.stringify(['Old notes/Old notes.md', 'Old notes/artifacts/script.py', 'Scratch/Scratch.md', 'Scratch/artifacts/script.py'])
       && (await noticeText()) === `Deleted 2 chats from claude.ai. A copy is in ${copyZip.name}.`
       && JSON.stringify(writes.slice().sort()) === JSON.stringify([`DELETE /chat_conversations/${EXTRA[0]}`, `DELETE /chat_conversations/${EXTRA[1]}`])
       && list.length === 3 && list.every((c) => IDS.includes(c.uuid)),

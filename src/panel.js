@@ -22,7 +22,10 @@ const state = {
 };
 
 const $ = (id) => document.getElementById(id);
-const DEFAULT_OPTIONS = { format: 'markdown', includeMetadata: true };
+const DEFAULT_OPTIONS = { format: 'markdown', includeMetadata: true, extractArtifacts: true };
+// Artifacts are saved as files unless the user says otherwise. Settings stored before that
+// became the rule carry the old default (off), which nobody chose: they are switched on once.
+const ARTIFACT_FILES_RULE = 2;
 const SAVED_OPTION_IDS = ['fileFormat', 'format', 'includeAttachments', 'includeThinking', 'includeMetadata', 'includeArtifacts', 'extractArtifacts', 'frontMatter'];
 
 // ---------------------------------------------------------------- helpers
@@ -140,6 +143,7 @@ function readOptions() {
 async function loadOptions() {
   const stored = await storageGet('local', ['exportOptions']);
   const saved = stored.exportOptions || DEFAULT_OPTIONS;
+  if (saved.artifactFilesRule !== ARTIFACT_FILES_RULE) saved.extractArtifacts = true;
   for (const id of SAVED_OPTION_IDS) {
     const control = $(id);
     if (control.type === 'checkbox') {
@@ -156,6 +160,7 @@ function saveOptions() {
   delete options.zipName;
   delete options.dateFrom;
   delete options.dateTo;
+  options.artifactFilesRule = ARTIFACT_FILES_RULE; // from here on the checkbox is the user's own choice
   return storageSet('local', { exportOptions: options });
 }
 
@@ -345,7 +350,10 @@ async function saveChat(uuid, name) {
       return;
     }
     const saved = await exportConversationToFile(state.orgId, uuid, options, name || undefined);
-    showNotice(t('Saved {0}', saved.filename), 'info');
+    const lost = saved.artifacts ? saved.artifacts.missing : 0;
+    showNotice(lost > 0
+      ? `${t('Saved {0}', saved.filename)}. ${tn('{n} file Claude made could not be downloaded', '{n} files Claude made could not be downloaded', lost)}; ${t('see artifacts.json')}`
+      : t('Saved {0}', saved.filename), lost > 0 ? undefined : 'info');
   } catch (error) {
     showNotice(t('Could not save the chat: {0}', error.message));
   }
@@ -550,6 +558,10 @@ async function runJob(job) {
           : (result.failed > 0
             ? tn('Saved {0}: {n} chat, {1} failed', 'Saved {0}: {n} chats, {1} failed', result.completed, result.filename, result.failed)
             : tn('Saved {0}: {n} chat', 'Saved {0}: {n} chats', result.completed, result.filename));
+        if (result.included > 0 && result.artifacts && result.artifacts.missing > 0) {
+          problem = true;
+          message += `. ${tn('{n} file Claude made could not be downloaded', '{n} files Claude made could not be downloaded', result.artifacts.missing)}; ${t('see artifacts.json')}`;
+        }
       }
     }
 

@@ -25,7 +25,9 @@ var DMT_FIDELITY_LEGEND = {
   'pdf-rendition': 'The PDF claude.ai serves for this document.',
   'preview': 'A preview image, usually smaller than the upload and often WebP.',
   'thumbnail': 'A small thumbnail. Nothing better was available.',
-  'missing': 'claude.ai returned neither the file nor its text.'
+  'missing': 'claude.ai returned neither the file nor its text.',
+  'reconstructed': 'A file Claude made in its sandbox, rebuilt from the tool calls that wrote it. Commands Claude ran afterwards may have changed the real file.',
+  'incomplete': 'An artifact or file whose last change could not be applied. The content is the last version the conversation holds in full.'
 };
 
 // "report.final.PDF" -> { base: "report.final", ext: "PDF" }; no dot -> ext ""
@@ -186,9 +188,72 @@ async function collectAttachmentEntries(orgId, data, folder) {
   return { entries, records };
 }
 
+// ---- Files Claude made in its sandbox ---------------------------------------
+// When Claude creates a file with code (a .docx, a chart, a spreadsheet) it
+// hands it over from /mnt/user-data/outputs/. The conversation names the file
+// but does not hold its bytes: claude.ai serves those from the sandbox's store.
+
+function sandboxFileUrl(orgId, conversationId, path) {
+  return `/api/organizations/${orgId}/conversations/${conversationId}/wiggle/download-file?path=${encodeURIComponent(path)}`;
+}
+
+// After this many refusals in a row with no success at all, stop asking: the
+// address is wrong for this account or the feature is off, and an account of
+// thousands of chats should not pay for a failed request per file.
+var DMT_SANDBOX_GIVE_UP_AFTER = 8;
+var dmtSandboxStats = { served: 0, refusedInARow: 0 };
+
+// Fetch the bytes of every file the conversation handed over from its sandbox
+// and keep them on the conversation object, where extractArtifactFiles picks
+// them up. Call it once after fetching a conversation, before building its
+// export. Resolves with { wanted, fetched }.
+async function attachSandboxFiles(orgId, data, conversationId) {
+  const id = (data && data.uuid) || conversationId;
+  const wanted = findConversationArtifacts(data).files.filter((file) => file.path.startsWith(DMT_SANDBOX_OUTPUTS));
+  const fetched = new Map();
+  const refused = new Map();
+  if (wanted.length > 0 && orgId && id) {
+    for (const file of wanted) {
+      if (dmtSandboxStats.served === 0 && dmtSandboxStats.refusedInARow >= DMT_SANDBOX_GIVE_UP_AFTER) {
+        refused.set(file.path, 'claude.ai is not serving sandbox files for this account');
+        continue;
+      }
+      try {
+        fetched.set(file.path, await getFileBlob(sandboxFileUrl(orgId, id, file.path)));
+        dmtSandboxStats.served++;
+        dmtSandboxStats.refusedInARow = 0;
+      } catch (error) {
+        if (error.cancelled) throw error;
+        dmtSandboxStats.refusedInARow++;
+        refused.set(file.path, `claude.ai did not serve the file from the sandbox (${error.message})`);
+      }
+    }
+  }
+  // Not enumerable: a JSON export of the conversation must not carry them
+  Object.defineProperty(data, '__dmtSandboxFiles', { value: fetched, configurable: true });
+  Object.defineProperty(data, '__dmtSandboxErrors', { value: refused, configurable: true });
+  return { wanted: wanted.length, fetched: fetched.size };
+}
+
+// What to write beside a conversation's artifacts: nothing while every one is
+// an artifact saved as the conversation holds it, otherwise the full list.
+function artifactRecordsWorthListing(records) {
+  return (records || []).some((record) => record.kind === 'file' || record.fidelity !== 'original');
+}
+
+function countArtifactRecords(records) {
+  const missing = (records || []).filter((record) => record.fidelity === 'missing').length;
+  return { saved: (records || []).length - missing, missing };
+}
+
 // Node (vitest) only; in the browser these are plain globals.
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
+    sandboxFileUrl,
+    attachSandboxFiles,
+    artifactRecordsWorthListing,
+    countArtifactRecords,
+    dmtSandboxStats,
     DMT_BINARY_EXTENSIONS,
     DMT_MEDIA_TYPE_EXTENSIONS,
     DMT_FIDELITY_LEGEND,
