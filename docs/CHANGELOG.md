@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Added a dedicated ChatGPT and Codex export tab with optional read-only access to chatgpt.com, active and archived history, local ChatGPT data exports and Codex rollout files.
+- Added transcript selection, Markdown, text, JSON and printable PDF output, optional thinking summaries and tool activity, and ZIP manifests for multiple downloads.
+
 ## [0.6.0] - 2026-12-13
 
 ### Added
