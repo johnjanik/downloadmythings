@@ -9,6 +9,7 @@ export const TARGETS = ['chrome', 'firefox'];
 export const FIREFOX_ADDON_ID = '{a419207e-b68e-4339-a2d2-dd10cca238bd}';
 
 const CLAUDE_HOST = 'https://claude.ai/*';
+const CHATGPT_HOST = 'https://chatgpt.com/*';
 const PANEL_PAGE = 'panel.html';
 
 const ICONS = {
@@ -35,7 +36,7 @@ export const CONTENT_SCRIPTS = [
 
 // English text the manifest shows. The build translates it like every other
 // string and the manifest refers to it by name (see scripts/i18n.mjs).
-const DESCRIPTION = 'Download your projects, chats and files from claude.ai. Free, local and open source.';
+const DESCRIPTION = 'Download your Claude projects and files, ChatGPT chats and Codex sessions. Free, local and open source.';
 export const MANIFEST_STRINGS = [DESCRIPTION];
 
 export function buildManifest(target, version) {
@@ -59,6 +60,7 @@ export function buildManifest(target, version) {
       ...shared,
       permissions: ['storage', 'scripting', 'sidePanel', 'alarms'],
       host_permissions: [CLAUDE_HOST],
+      optional_host_permissions: [CHATGPT_HOST],
       action: toolbarButton,
       side_panel: { default_path: PANEL_PAGE },
       background: { service_worker: 'background.js' },
@@ -71,6 +73,7 @@ export function buildManifest(target, version) {
       manifest_version: 2,
       ...shared,
       permissions: ['storage', 'tabs', 'alarms', CLAUDE_HOST],
+      optional_permissions: [CHATGPT_HOST],
       browser_action: toolbarButton,
       sidebar_action: {
         default_title: 'DownloadMyThings',

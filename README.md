@@ -1,10 +1,20 @@
 # DownloadMyThings
 
-A free, open source browser extension for Chrome and Firefox that downloads your own projects, chats and files from claude.ai and helps you keep them in order. Everything runs in your browser. There are no limits, no account and no server.
+A free, open source Chrome and Firefox extension for saving your Claude projects and files, ChatGPT chats, Codex cloud tasks and local Codex sessions. Everything runs in your browser. DownloadMyThings has no account or server.
 
-DownloadMyThings is an independent project. It is not affiliated with or endorsed by Anthropic.
+DownloadMyThings is an independent project. It is not affiliated with or endorsed by Anthropic or OpenAI.
 
-## What it does
+## ChatGPT and Codex
+
+Open **ChatGPT & Codex** at the top of the panel. This opens a separate tab and works without a Claude account.
+
+- **ChatGPT** and **Codex cloud** can list active and archived history from your signed-in chatgpt.com workspace. You can also load one chat or task by link, or use the tab where you opened the panel.
+- **Open ChatGPT files** reads a data export ZIP or conversation JSON files offline.
+- **Local Codex** reads session JSONL files from the CLI, IDE or desktop app. Add the `sessions` and `archived_sessions` folders separately.
+
+Search by title, filter by date or archive status, and download one, several or all matching transcripts as Markdown, plain text, JSON or a printable PDF. Thinking summaries and tool output are optional. [The export guide](docs/OPENAI.md) covers file locations, permissions, and what each source returns.
+
+## Claude features
 
 - **Whole projects**: instructions, knowledge files, the project's chats and artifacts in one ZIP, or just the files, or just the chats
 - **Every artifact**: each artifact in its final version, on every branch of a chat, plus the files Claude made with code, the files it attached or sent, and the images its tools returned. `artifacts.json` says how each one was obtained
@@ -41,10 +51,10 @@ English, العربية (Arabic), العربية الشامية (Levantine Arabi
 
 ## Privacy
 
-- Your conversations are read from your own signed-in claude.ai session and saved straight to your Downloads folder.
-- The only site the extension contacts is `claude.ai`. There is no analytics, no licence server and no install ID.
+- Web exports read your signed-in session on `claude.ai` or, with optional permission, `chatgpt.com`. Local input files stay on your computer.
+- No analytics, licence server or install ID. See [Privacy](docs/PRIVACY.md) for details.
 - It changes your account only when you ask it to: moving chats into a project and deleting chats, each after a confirmation that states how many chats are affected. Everything else only reads.
-- Its site access is limited to `claude.ai`. No page of the extension is exposed to other websites.
+- The in-page button and content scripts run only on `claude.ai`. The ChatGPT and Codex exporter makes read-only requests. No extension page is exposed to websites.
 - The source is public under the MIT licence, and release ZIPs are built reproducibly from a tagged commit, so a build can be checked against the code.
 
 ## Install
@@ -75,7 +85,7 @@ Firefox does not use a single "Developer mode" toggle switch for extensions. Ins
 2. Select `This Firefox` in the left sidebar.
 3. Click Load Temporary Add-on... and select your extension's `manifest.json` file found in `dist/firefox/manifest.json` as a temporary add-on in Firefox.
 
-## Use
+## Using the Claude tools
 
 1. Sign in to claude.ai in the same browser.
 2. Click the DownloadMyThings icon. It opens the panel, as a side panel where the browser has one.
@@ -148,6 +158,8 @@ artifacts.json          each file above and how it was obtained
 ```
 src/                 the extension, one copy for every browser
   panel.html/js      the main interface: toolbar popup, side panel and tab in one page
+  openai.html/js/css the ChatGPT and Codex export tab
+  lib/openai-*.js    read web history and local files, build transcripts and ZIPs
   panel-library.js   the Library tab: search, folders, and actions on ticked chats
   panel-insights.js  limits, sizes, and the prompt for originals
   background.js      content-script injection, the side panel or popup choice, the backup alarm
@@ -184,16 +196,17 @@ tests/               unit tests (Vitest) and an end-to-end smoke test
 | `npm run check` | Syntax, missing-file and remote-resource checks |
 | `npm run i18n` | How complete each translation is; `-- --check de` checks one language in full |
 | `npm test` | Unit tests |
-| `npm run test:e2e` | Loads the built Chrome extension in Chromium against a stand-in for claude.ai. Needs Playwright; see the note at the top of `tests/e2e/smoke.js` |
+| `npm run test:e2e` | Loads the built Chrome extension in Chromium against simulated Claude, ChatGPT and Codex responses and offline files. Needs Playwright; see the note at the top of `tests/e2e/smoke.js` |
 
 Interface text is written in English where it is used: `t('Saved {0}', name)` and `tn('{n} chat', '{n} chats', count)` in scripts, plain text in the HTML pages. The first argument must be a plain string literal, because the build finds the strings by reading the source.
 
 The version lives in `package.json` only. Files in `src/lib/` and `src/content.js` can be injected into a tab more than once, so they must not declare anything with `const`, `let` or `class` at the top level; a test enforces this.
 
-The extension relies on claude.ai's internal web API, which is undocumented and can change without notice.
+The web exporters rely on internal APIs at claude.ai and chatgpt.com. Those APIs can change without notice.
 
 ## Known limitations
 
+- ChatGPT and Codex export the history their source returns. Some cloud tasks expose only current turns. ChatGPT project files, attachment bytes and private reasoning are outside the transcript export. Library management, scheduled backups and folder sync remain Claude features.
 - The project and file endpoints are claude.ai's internal ones. They are undocumented and can change without notice.
 - Word files usually come back as the text claude.ai extracted, and images sometimes as a preview. The manifest says which.
 - Files Claude made in its sandbox are downloaded through claude.ai's internal addresses. Once claude.ai has discarded a conversation's sandbox, a file that was built by a script can no longer be had: it is listed as missing in `artifacts.json`. A text file Claude wrote with its file tools is rebuilt from the conversation and marked `reconstructed`; if Claude later changed it by running a command, the real file differs.
@@ -210,7 +223,8 @@ The extension relies on claude.ai's internal web API, which is undocumented and 
 - The translations are machine-made and largely unreviewed. A string that is missing in a language is shown in English.
 - Exported files are not translated, and neither are the prompts the extension offers for Claude and Claude Code.
 - Markdown and plain text exports contain only the currently selected branch.
-- The Firefox build is checked with Mozilla's linter but has not been run in Firefox.
+- The ChatGPT and Codex web exports use chatgpt.com's internal addresses and could not be tried against a real account when they were written. Test them in your browser before relying on them for backups; the file imports work without them.
+- The Firefox build is checked with Mozilla's linter. Its Claude tools have not been run in Firefox against a real account.
 
 ## Credits and licence
 

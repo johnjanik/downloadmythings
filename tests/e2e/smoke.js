@@ -1,5 +1,5 @@
 // End-to-end smoke test: loads the built Chrome extension and drives its pages
-// against a stand-in for claude.ai. No real account and no real network.
+// against stand-ins for Claude, ChatGPT and Codex. No real accounts or network.
 //
 //   npm run build && npm run test:e2e
 //
@@ -982,7 +982,8 @@ const check = (name, ok, detail) => { results.push({ name, ok }); console.log(`$
     description: chrome.runtime.getManifest().description,
   }));
   check('the browser finds the generated messages, and the manifest takes its description from them',
-    builtIn.locale === 'en' && builtIn.sample === 'Back up now' && builtIn.plural === '{n} chats' && /^Download your projects, chats and files/.test(builtIn.description),
+    builtIn.locale === 'en' && builtIn.sample === 'Back up now' && builtIn.plural === '{n} chats'
+      && builtIn.description === JSON.parse(fs.readFileSync(path.join(EXT, '_locales/en/messages.json'))).extDescription.message,
     JSON.stringify(builtIn));
   check('Options offers "Follow the browser" and every language, and starts in English',
     languageChoices[0] === 'auto' && languageChoices.length === 36 && ['en', 'de', 'ar', 'apc', 'sa', 'zh_TW'].every((code) => languageChoices.includes(code))
@@ -1041,6 +1042,8 @@ const check = (name, ok, detail) => { results.push({ name, ok }); console.log(`$
       && (await langPanel.evaluate(() => localStorage.getItem('dmtUiLanguage'))) === null);
   await langOptions.close();
   await langPanel.close();
+
+  await require('./openai.js')({ context, panel, watch, check, readDownload, JSZip });
 
   // Errors this test causes on purpose: refused direct calls (step 5), files
   // the stand-in does not serve (404), and the blocked fetch of an extension

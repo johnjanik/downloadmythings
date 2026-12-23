@@ -31,7 +31,9 @@
     .top .title { flex: 1; font-size: 15px; font-weight: 600; color: var(--header-text); }
     .top .icon-btn { color: var(--header-text); border-color: rgba(255, 255, 255, 0.18); }
 
-    .tabs { display: flex; gap: 4px; border-bottom: var(--hairline) solid var(--border-color); }
+    .tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; border-bottom: var(--hairline) solid var(--border-color); }
+    #openOpenAI { margin-inline-start: auto; padding: 8px 4px; color: var(--link-color); font-weight: 600; text-decoration: none; }
+    #openOpenAI:hover { text-decoration: underline; }
     .tab {
       padding: 8px 12px; border: none; background: none; cursor: pointer;
       font: inherit; font-weight: 600; color: var(--text-muted);
@@ -158,9 +160,12 @@
       <button class="icon-btn" id="popOut" title="Open in its own tab" aria-label="Open in its own tab">&#8599;</button>
     </header>
 
-    <nav class="tabs" role="tablist">
-      <button class="tab active" data-tab="export" role="tab">Export</button>
-      <button class="tab" data-tab="library" role="tab">Library</button>
+    <nav class="tabs">
+      <div role="tablist">
+        <button class="tab active" data-tab="export" role="tab">Export</button>
+        <button class="tab" data-tab="library" role="tab">Library</button>
+      </div>
+      <a id="openOpenAI" href="openai.html" target="_blank" rel="noopener" title="Open in its own tab" translate="no">ChatGPT &amp; Codex ↗︎</a>
     </nav>
 
     <div class="notice" id="notice" hidden></div>

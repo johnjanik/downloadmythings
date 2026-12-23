@@ -929,6 +929,17 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.querySelectorAll('.tab').forEach((button) => button.addEventListener('click', () => showTab(button.dataset.tab)));
   showTab(location.hash === '#library' ? 'library' : 'export');
 
+  // Let the exporter identify the originating tab after a site permission
+  // grant. Keep chat URLs and titles out of extension URLs and storage.
+  $('openOpenAI').addEventListener('click', (event) => {
+    event.preventDefault();
+    chrome.tabs.query({ active: true, currentWindow: true }, ([tab]) => {
+      const origin = tab && state.viewMode !== 'tab' ? '#' + tab.id : '';
+      chrome.tabs.create({ url: chrome.runtime.getURL('openai.html' + origin) });
+      if (state.viewMode === 'popup') window.close();
+    });
+  });
+
   $('popOut').addEventListener('click', () => {
     const tab = document.querySelector('.tab.active').dataset.tab;
     chrome.tabs.create({ url: chrome.runtime.getURL(`panel.html#${tab}`) });

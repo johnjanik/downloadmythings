@@ -13,7 +13,7 @@ cd downloadmythings
 ```
 
 ```bash
-npm install
+npm ci
 ```
 
 ```bash
@@ -42,6 +42,10 @@ A temporary add-on is removed when Firefox closes. A signed build that stays ins
 
 ## 3. First run
 
+For ChatGPT chats and Codex, click the extension icon and choose **ChatGPT & Codex**. Sign in to chatgpt.com for web access or choose local files. [The export guide](OPENAI.md) covers both workflows.
+
+### Claude
+
 1. Sign in to claude.ai in the same browser.
 2. Click the DownloadMyThings icon. The panel opens, as a side panel where the browser has one. It shows the project or conversation in the current tab, or lets you pick a project.
 
@@ -51,6 +55,7 @@ Your organization is detected automatically. If you see "Could not find your org
 
 | Symptom | What to try |
 | --- | --- |
+| No ChatGPT or Codex web history | Check sign-in, workspace and optional access to `https://chatgpt.com/*`. Check any archive warning. You can also open ChatGPT export files or local Codex session files |
 | "claude.ai returned HTTP 401" or "HTTP 403" | Sign in to claude.ai in this browser, then reload the page. A VPN can also cause 403 responses |
 | The panel says "Sign in to claude.ai" | Sign in on claude.ai in this browser, then press the refresh button on the project card |
 | The toolbar button does nothing | Switch "Open as" to Popup at the bottom of the panel, or open the panel from the browser's side panel menu |

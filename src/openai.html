@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title translate="no">ChatGPT &amp; Codex · DownloadMyThings</title>
+  <link rel="stylesheet" href="theme.css">
+  <link rel="stylesheet" href="openai.css">
+  <script src="theme.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <img src="icons/icon48.png" width="32" height="32" alt="">
+      <strong translate="no">DownloadMyThings</strong>
+    </header>
+    <h1>Export history</h1>
+    <fieldset id="controls">
+      <div class="sources" role="group" aria-label="Source">
+        <button data-source="chatgpt" aria-pressed="true" translate="no">ChatGPT</button>
+        <button data-source="codex" aria-pressed="false">Codex cloud</button>
+        <button data-source="local" aria-pressed="false">Local Codex</button>
+      </div>
+      <section id="web">
+        <h2 id="webTitle">ChatGPT chats</h2>
+        <p>Sign in to chatgpt.com in this browser. Allow site access to read active and archived items in your workspace.</p>
+        <p id="cloudNote" hidden>Some cloud tasks only return the current turns. Each transcript flags this when it happens.</p>
+        <div class="line">
+          <button class="primary" id="load">Load history</button>
+          <button id="openTab" hidden>Use open tab</button>
+          <button id="chooseChats">Open ChatGPT files…</button>
+          <input type="file" id="chats" multiple accept=".zip,.json" hidden>
+        </div>
+        <p id="chatNote" class="hint">For offline use, choose a ChatGPT data export ZIP or its conversations JSON files.</p>
+        <details>
+          <summary>Load one chat or task by link</summary>
+          <div class="line">
+            <input id="url" type="url" class="grow" aria-label="Chat or task link" autocomplete="off" placeholder="https://chatgpt.com/…">
+            <button id="byLink">Load link</button>
+          </div>
+        </details>
+      </section>
+      <section id="local" hidden>
+        <h2>Codex session files</h2>
+        <p>Choose rollout JSONL files, or add the sessions and archived_sessions folders one at a time. Only selected session files are read, on this computer.</p>
+        <div class="line">
+          <button class="primary" id="chooseFolder">Add folder…</button>
+          <button id="chooseFiles">Add files…</button>
+          <input type="file" id="folder" webkitdirectory multiple hidden>
+          <input type="file" id="files" multiple accept=".jsonl" hidden>
+        </div>
+        <p class="hint">Look in ~/.codex or your CODEX_HOME folder. Select the session folders inside it. A file selected individually has no archive label.</p>
+      </section>
+      <section id="history" hidden>
+        <div class="line">
+          <h2 class="grow" id="total"></h2>
+          <button id="clear">Clear list</button>
+        </div>
+        <div class="line">
+          <input type="search" class="grow" id="search" placeholder="Search by title" aria-label="Search by title">
+          <select id="scope" aria-label="Archive status">
+            <option value="all">All history</option>
+            <option value="active">Active</option>
+            <option value="archived">Archived</option>
+            <option value="unknown">Unclassified</option>
+          </select>
+          <input type="date" id="from" aria-label="Updated from" title="Updated from">
+          <input type="date" id="to" aria-label="Updated through" title="Updated through">
+        </div>
+        <div class="line">
+          <label class="grow"><input type="checkbox" id="all"> Select all matches</label>
+          <span id="count"></span>
+        </div>
+        <ul id="rows"></ul>
+        <button id="more" hidden>Show more</button>
+      </section>
+      <section>
+        <div class="line">
+          <h2 class="grow">Export settings</h2>
+          <select id="format" aria-label="Chat format">
+            <option value="markdown">Markdown (.md)</option>
+            <option value="text">Plain text (.txt)</option>
+            <option value="json">JSON (all visible branches)</option>
+            <option value="pdf">PDF (print)</option>
+          </select>
+        </div>
+        <label><input type="checkbox" id="metadata" checked> Metadata (dates, model, link)</label>
+        <label><input type="checkbox" id="thinking"> Include available thinking summaries</label>
+        <label><input type="checkbox" id="tools"> Include tool calls, results and diffs</label>
+        <p class="hint">Review exports before sharing. Tool output can contain private code, paths and secrets. Attachments are referenced by name when available.</p>
+        <div class="line" id="actions" hidden>
+          <button class="primary" id="save" disabled>Download selected</button>
+          <button id="saveAll">Download all matches</button>
+        </div>
+      </section>
+    </fieldset>
+    <aside id="feedback" aria-live="polite">
+      <p id="warnings" hidden></p>
+      <div id="job" class="line" hidden>
+        <progress id="progress" max="100" class="grow"></progress>
+        <button id="stop">Stop</button>
+      </div>
+      <p id="status" role="status"></p>
+    </aside>
+  </main>
+  <div id="printable"></div>
+  <script src="vendor/jszip.min.js"></script>
+  <script src="lib/i18n.js"></script>
+  <script src="lib/utils.js"></script>
+  <script src="lib/files.js"></script>
+  <script src="lib/exporter.js"></script>
+  <script src="lib/openai-api.js"></script>
+  <script src="lib/openai-files.js"></script>
+  <script src="lib/openai-transcripts.js"></script>
+  <script src="lib/openai-export.js"></script>
+  <script src="openai.js"></script>
+</body>
+</html>

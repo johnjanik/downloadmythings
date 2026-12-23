@@ -2,7 +2,7 @@
   "name": "downloadmythings",
   "version": "0.6.0",
   "private": true,
-  "description": "Browser extension that downloads your projects, chats and files from claude.ai. Free, local and open source.",
+  "description": "Browser extension for exporting Claude projects, ChatGPT chats and Codex sessions. Free, local and open source.",
   "license": "MIT",
   "repository": {
     "type": "git",

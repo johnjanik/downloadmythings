@@ -21,7 +21,7 @@ The Release workflow refuses a tag that does not match `package.json` or is not 
 
 ## 2. Before the first submission
 
-- [ ] Run the extension on a real claude.ai account in Chrome and in Firefox. The Firefox build has passed Mozilla's linter but has not been run in Firefox.
+- [ ] Run the extension on a real claude.ai account in Chrome and in Firefox. Test optional site access, active and archived ChatGPT chats, Codex cloud tasks and offline files in both browsers too.
 - [ ] Take screenshots at 1280x800: the panel on a project, the Library, the Backups card, an unzipped project with its manifest.
 - [ ] Decide the support contact shown in the stores. Each store publishes the developer's contact email.
 - [ ] Privacy policy address: `https://github.com/johnjanik/downloadmythings/blob/main/docs/PRIVACY.md`
@@ -32,11 +32,15 @@ The Release workflow refuses a tag that does not match `package.json` or is not 
 
 **Summary** (fits Chrome's 132 characters):
 
-> Save your own projects, chats and files from claude.ai to your computer. Free and open source. Nothing leaves your browser.
+> Download your Claude projects and files, ChatGPT chats and Codex sessions. Free, local and open source.
 
 **Description**:
 
-> DownloadMyThings saves your own work from claude.ai to your computer and helps you keep it in order. It is free, open source and has no limits.
+> DownloadMyThings saves your Claude, ChatGPT and Codex work on your computer. It is free and open source.
+>
+> Save ChatGPT and Codex transcripts from web history or local files, including archived chats and optional thinking summaries.
+>
+> **Claude features**
 >
 > - Whole projects: instructions, knowledge files and chats in one ZIP, or just the files, or just the chats
 > - Export everything: every project and every chat in the account in one action
@@ -49,27 +53,28 @@ The Release workflow refuses a tag that does not match `package.json` or is not 
 > - Your Claude limits and the size of the open chat at a glance
 > - Works from any tab, as a side panel or a popup
 >
-> Privacy: everything runs in your browser. The only site the extension contacts is claude.ai. There is no server, no analytics and no account.
+> Everything runs in your browser. The extension reads claude.ai and, with optional permission for web exports, chatgpt.com. DownloadMyThings has no server, analytics or account.
 >
 > Source code: https://github.com/johnjanik/downloadmythings
 >
-> DownloadMyThings is an independent project. It is not affiliated with or endorsed by Anthropic. It relies on claude.ai's internal web interface, which can change without notice.
+> DownloadMyThings is an independent project. It is not affiliated with or endorsed by Anthropic or OpenAI. The sites' web interfaces can change without notice.
 
 **Category**: Productivity (Chrome: Tools or Workflow and planning)
 
-The name does not contain another company's mark. The description names claude.ai only to say which site the extension works with, and carries the non-affiliation line.
+The name does not contain another company's mark. The listing identifies supported services and carries the non-affiliation line.
 
 ## 4. Chrome Web Store
 
 Needs a Chrome Web Store developer account, which has a small one-time registration fee. Upload `downloadmythings-chrome-<version>.zip`.
 
-**Single purpose**: Lets the signed-in user save and organise their own projects, chats and files from claude.ai.
+**Single purpose**: Lets users export their own Claude projects and files, ChatGPT chats and Codex transcripts.
 
 **Permission justifications**:
 
 | Permission | Justification |
 | --- | --- |
-| Host access to `https://claude.ai/*` | Reads the user's own conversations, projects and files from their signed-in session so they can be saved to disk, and moves or deletes chats when the user confirms it. No other site is accessed |
+| Host access to `https://claude.ai/*` | Reads the user's own conversations, projects and files from their signed-in session so they can be saved to disk, and moves or deletes chats when the user confirms it |
+| Optional host access to `https://chatgpt.com/*` | Reads signed-in ChatGPT and Codex cloud history on request. File import works offline |
 | `storage` | Stores settings, export history, the backup schedule, the user's folders and, if the user switches it on, a local search index |
 | `tabs` | Reads the address of the current tab to show the conversation or project open there, and opens the extension's own pages for long exports and scheduled backups |
 | `scripting` | Adds the download button to claude.ai tabs that were open before the extension was installed or updated |
@@ -86,7 +91,7 @@ Needs a free Firefox account at addons.mozilla.org. Upload `downloadmythings-fir
 
 - The manifest already carries the add-on ID and declares that no data is collected (`data_collection_permissions: none`).
 - **Source code**: the package is the source. No bundler or minifier is run on our own code.
-- **Notes to reviewer**: "Built with `npm ci && npm run package` from the tagged commit; the build copies `src/` and writes the manifest. `vendor/jszip.min.js` is JSZip 3.10.1 and `vendor/marked.umd.js` is marked 18.3.0, unmodified from npm, with SHA-256 hashes pinned in `tests/vendor.test.js`. The extension contacts only claude.ai and needs a signed-in claude.ai account to test."
+- **Notes to reviewer**: "Built with `npm ci && npm run package` from the tagged commit; the build copies `src/` and writes the manifest. `vendor/jszip.min.js` is JSZip 3.10.1 and `vendor/marked.umd.js` is marked 18.3.0, unmodified from npm, with SHA-256 hashes pinned in `tests/vendor.test.js`. Web exports use signed-in sessions at claude.ai and optionally chatgpt.com. ChatGPT JSON and Codex JSONL files can be tested offline."
 - Sync to a folder does not appear in Firefox, which has no folder access for extensions.
 
 ## 6. Microsoft Edge Add-ons
