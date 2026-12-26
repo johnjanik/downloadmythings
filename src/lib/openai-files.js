@@ -44,11 +44,37 @@ async function indexCodexFiles(files, signal, report) {
   return { rows, warnings };
 }
 
+// ChatGPT exports put the file ID before the original filename, sometimes
+// under a user or image folder. Never match on a display name alone, which
+// could pick up user.json or an unrelated file. Read only on download.
+function indexChatGPTAssets(entries) {
+  const byId = new Map();
+  for (const entry of entries) {
+    if (entry.dir) continue;
+    const name = entry.name.split('/').pop();
+    const match = /^(file[-_][a-z0-9]+)(?:[-_.]|$)/i.exec(name);
+    if (!match) continue;
+    const id = match[1];
+    byId.set(id, byId.has(id) ? null : { entry, name });
+  }
+  return async ({ id }) => {
+    if (!byId.has(id)) throw new Error(t('File not found in the selected export.'));
+    const match = byId.get(id);
+    if (!match) throw new Error(t('Multiple files in the export have this ID.'));
+    const { entry, name } = match;
+    if ((entry._data?.uncompressedSize ?? entry.size) > 256 * 1024 * 1024) {
+      throw new Error(t('File exceeds the 256 MiB import limit.'));
+    }
+    const content = entry.async ? await entry.async('uint8array') : new Uint8Array(await entry.arrayBuffer());
+    return { name, content };
+  };
+}
+
 async function readChatGPTFiles(files, signal, report) {
   const rows = [];
   const warnings = [];
   let invalid = 0;
-  const add = (raw) => {
+  const add = (raw, readAsset) => {
     let parsed;
     try { parsed = JSON.parse(raw); } catch (error) { throw new Error(t('Invalid JSON.')); }
     const chats = Array.isArray(parsed) ? parsed : parsed?.conversations || [parsed];
@@ -62,43 +88,48 @@ async function readChatGPTFiles(files, signal, report) {
       rows.push({
         source: 'chatgpt', id, title: typeof chat.title === 'string' && chat.title || id,
         archived: chat.is_archived ?? false, created_at: chat.create_time, updated_at: chat.update_time,
-        read: () => chat
+        read: () => chat, readAsset
       });
     }
     if (report) report(rows.length);
   };
 
+  const folder = files.some((file) => file.webkitRelativePath);
+  const localAssets = indexChatGPTAssets(files);
+  const conversations = /(^|\/)conversations(?:[-_]\d+)?\.json$/i;
   for (const file of files) {
     if (signal.aborted) break;
+    if (folder && !conversations.test(file.name)) continue;
     try {
       if (/\.zip$/i.test(file.name)) {
-        // Only expand conversation JSON, never attachments or other account
-        // records. Very large archives can be extracted outside the browser.
+        // Only expand the conversation JSON while loading the list.
         const limit = 256 * 1024 * 1024;
         const tooLarge = t('Large archive. Unzip it first and choose the conversation JSON files.');
         if (file.size > limit) throw new Error(tooLarge);
         const zip = await JSZip.loadAsync(await file.arrayBuffer());
-        const entries = zip.file(/(^|\/)conversations(?:[-_]\d+)?\.json$/i);
+        const entries = zip.file(conversations);
         if (!entries.length) throw new Error(t('No conversations JSON found in the ZIP.'));
+        const readAsset = indexChatGPTAssets(Object.values(zip.files));
         let size = 0;
         for (const entry of entries) {
           if (signal.aborted) break;
           size += entry._data.uncompressedSize; // vendored JSZip 3.10.1
           if (size > limit) throw new Error(tooLarge);
           try {
-            add(await entry.async('string'));
+            add(await entry.async('string'), readAsset);
           } catch (error) {
             warnings.push(t('Could not load {0}. {1}', entry.name, error.message));
           }
         }
       } else {
-        add(await file.text());
+        add(await file.text(), localAssets);
       }
     } catch (error) {
       warnings.push(t('Could not load {0}. {1}', file.name, error.message));
     }
   }
   if (invalid) warnings.push(t('Skipped {0} unrecognized conversations.', invalid));
+  if (!rows.length && !warnings.length) warnings.push(t('No conversations JSON found in the selected files.'));
   return { rows, warnings };
 }
 

@@ -1,0 +1,167 @@
+// Discover web items without fetching transcripts or file bytes. Each list
+// can fail independently. A refused session or rate limit stops all web reads.
+if (typeof module !== 'undefined' && module.exports) Object.assign(globalThis, require('./i18n.js'));
+
+async function openAIHistory(source, get, signal, report = () => {}) {
+  const rows = new Map();
+  const warnings = [];
+  let stopped = false;
+  let skipped = 0;
+  const valid = (id) => typeof id === 'string' && /^[\w-]+$/.test(id);
+  const add = (row) => {
+    if (!valid(row.id)) throw new Error(t('Invalid chat or task ID.'));
+    const key = row.source + ':' + row.id;
+    if (!rows.has(key)) rows.set(key, row);
+    return rows.get(key);
+  };
+
+  async function attempt(label, read) {
+    if (stopped) return;
+    try {
+      await read();
+    } catch (error) {
+      if (signal.aborted) throw error;
+      warnings.push(label + ' — ' + error.message);
+      if (error.status === 401 || error.status === 429) {
+        stopped = true;
+        warnings.push(t('Remaining lists were not requested.'));
+      }
+    }
+  }
+
+  // Only the ordinary ChatGPT list uses offsets. Project chat cursors
+  // start at 0. The image gallery calls its cursor "after".
+  async function pages(path, params, visit, mode = 'cursor') {
+    const seen = new Set();
+    const cursors = new Set();
+    const query = new URLSearchParams(params);
+    let offset = 0;
+    for (;;) {
+      if (mode === 'offset') query.set('offset', String(offset));
+      const page = await get(path + '?' + query);
+      if (!Array.isArray(page?.items)) throw new Error(t('Unrecognized history response.'));
+      const before = seen.size;
+      for (const item of page.items) {
+        const id = visit(item);
+        if (id) seen.add(id);
+      }
+      report(rows.size);
+      if (page.items.length && seen.size === before) throw new Error(t('Repeated history page.'));
+      if (mode === 'offset') {
+        offset += page.items.length;
+        if (page.has_more === false && page.total > offset) throw new Error(t('History stopped before the last page.'));
+        if (page.has_more === false || (page.total != null && offset >= page.total && !page.has_more)) break;
+        if (page.total == null && !page.has_more && page.items.length < (page.limit || 50)) break;
+      } else {
+        const next = page.next_cursor !== undefined ? page.next_cursor : page.cursor;
+        if (next == null || next === '' || page.has_more === false) {
+          if (page.has_more) throw new Error(t('Missing page cursor.'));
+          break;
+        }
+        if (!['number', 'string'].includes(typeof next) || cursors.has(String(next))) {
+          throw new Error(t('Repeated page cursor.'));
+        }
+        cursors.add(String(next));
+        query.set(mode, String(next));
+      }
+      if (!page.items.length) throw new Error(t('History stopped before the last page.'));
+    }
+  }
+
+  function history(kind, item, archived, project) {
+    if (!valid(item?.id)) { skipped++; return; }
+    const row = add({
+      source: kind, id: item.id, title: item.title || item.id,
+      archived: item.is_archived ?? item.archived ?? archived,
+      created_at: item.create_time ?? item.created_at,
+      updated_at: item.update_time ?? item.updated_at
+    });
+    // The same chat can appear in general history and a project.
+    if (project) row.project = project;
+    return row.id;
+  }
+
+  async function chats(kind) {
+    for (const archived of [false, true]) {
+      const label = archived ? t('Archived history may be incomplete.') : t('Active history may be incomplete.');
+      const visit = (item) => history(kind, item, archived);
+      await attempt(kind + ' · ' + label, () => kind === 'codex'
+        ? pages('wham/tasks/list', { limit: '50', task_filter: archived ? 'archived' : 'current' }, visit)
+        : pages('conversations', { limit: '50', order: 'updated', is_archived: String(archived) }, visit, 'offset'));
+    }
+  }
+
+  async function projects() {
+    const found = new Map();
+    await attempt(t('Project list may be incomplete.'), () =>
+      pages('gizmos/snorlax/sidebar', { conversations_per_gizmo: '0' }, (item) => {
+        const detail = item?.gizmo;
+        const info = detail?.gizmo || detail;
+        if (!valid(info?.id)) { skipped++; return; }
+        const project = { id: info.id, title: info.display?.name || info.name || info.id };
+        found.set(info.id, project);
+        if (source === 'all') add({
+          ...project, source: 'project', fallback: detail,
+          created_at: info.created_at, updated_at: info.updated_at, archived: null
+        });
+        if (Array.isArray(item.conversations?.items)) {
+          for (const chat of item.conversations.items) history('chatgpt', chat, false, project);
+        }
+        return info.id;
+      }));
+    for (const project of found.values()) {
+      await attempt(t('Chats may be incomplete for {0}.', project.title), () =>
+        pages('gizmos/' + project.id + '/conversations', { cursor: '0', limit: '50', owned_only: 'false' },
+          (item) => history('chatgpt', item, false, project)));
+      if (stopped) break;
+    }
+  }
+
+  async function library() {
+    // Walk only native Library folders. Do not follow external provider mounts.
+    const folders = new Map([['', []]]);
+    for (const [parent, names] of folders) {
+      const params = { limit: '25', include_files: 'true', include_provider_roots: 'false' };
+      if (parent) params.parent_directory_id = parent;
+      await attempt(t('Library files may be missing.'), () => pages('files/library/nodes', params, (item) => {
+        const provider = item?.library_provider || item?.provider;
+        if (item?.trashed_at || (provider && provider !== 'native')) return item.id;
+        if (!valid(item?.id)) { skipped++; return; }
+        if (item.kind === 'directory') {
+          if (!folders.has(item.id)) folders.set(item.id, [...names, { id: item.id, title: item.name || item.id }]);
+        } else if (valid(item.file_id) || (item.kind === 'file' && /^(?:lib)?file[-_]/.test(item.id))) {
+          const id = valid(item.file_id) ? item.file_id : item.id;
+          add({ source: 'file', id, title: item.name || item.file_name || id, libraryId: item.id,
+            created_at: item.record_creation_time || item.created_at, updated_at: item.updated_at,
+            archived: null, folders: names });
+        } else skipped++;
+        return item.id;
+      }));
+      if (stopped) break;
+    }
+    await attempt(t('Generated images may be missing.'), () => pages('my/recent/image_gen', { limit: '25' }, (item) => {
+      let id = item?.file_id || item?.id;
+      // Extract only an identifier. Never request a URL from the gallery.
+      if (!/^file[-_]/.test(id) && typeof item?.url === 'string') {
+        try { id = new URL(item.url, 'https://chatgpt.com').searchParams.get('id'); } catch (error) { id = null; }
+      }
+      if (!valid(id) || !/^file[-_]/.test(id)) {
+        skipped++;
+        return item?.id;
+      }
+      add({ source: 'file', id, title: item.title || id, image: true, archived: item.is_archived ?? null,
+        created_at: item.created_at, conversationId: valid(item.conversation_id) ? item.conversation_id : null });
+      return id;
+    }, 'after'));
+  }
+
+  if (source !== 'codex') await chats('chatgpt');
+  if (source !== 'chatgpt') await chats('codex');
+  if (source !== 'codex' && !stopped) await projects();
+  if (source === 'all' && !stopped) await library();
+  if (skipped) warnings.push(t('Skipped {0} unrecognized web items.', skipped));
+  if (!rows.size && warnings.length) throw new Error(warnings.join(' '));
+  return { rows: [...rows.values()], warnings };
+}
+
+if (typeof module !== 'undefined' && module.exports) module.exports = openAIHistory;

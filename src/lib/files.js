@@ -41,7 +41,7 @@ function isBinaryFilename(name) {
 }
 
 function contentByteLength(content) {
-  return typeof content === 'string' ? new TextEncoder().encode(content).length : content.size;
+  return typeof content === 'string' ? new TextEncoder().encode(content).length : content.size ?? content.byteLength;
 }
 
 async function sha256Hex(content) {

@@ -17,6 +17,7 @@
     <h1>Export history</h1>
     <fieldset id="controls">
       <div class="sources" role="group" aria-label="Source">
+        <button data-source="all" aria-pressed="false">All web data</button>
         <button data-source="chatgpt" aria-pressed="true" translate="no">ChatGPT</button>
         <button data-source="codex" aria-pressed="false">Codex cloud</button>
         <button data-source="local" aria-pressed="false">Local Codex</button>
@@ -24,14 +25,17 @@
       <section id="web">
         <h2 id="webTitle">ChatGPT chats</h2>
         <p>Sign in to chatgpt.com in this browser. Allow site access to read active and archived items in your workspace.</p>
+        <p id="allNote" hidden>Includes ChatGPT chats, Codex cloud tasks, project instructions and files, Library files and generated images. Add local Codex sessions separately.</p>
         <p id="cloudNote" hidden>Some cloud tasks only return the current turns. Each transcript flags this when it happens.</p>
         <div class="line">
           <button class="primary" id="load">Load history</button>
           <button id="openTab" hidden>Use open tab</button>
           <button id="chooseChats">Open ChatGPT files…</button>
           <input type="file" id="chats" multiple accept=".zip,.json" hidden>
+          <button id="chooseExport">Open export folder…</button>
+          <input type="file" id="exportFolder" webkitdirectory multiple hidden>
         </div>
-        <p id="chatNote" class="hint">For offline use, choose a ChatGPT data export ZIP or its conversations JSON files.</p>
+        <p id="chatNote" class="hint">For offline use, open your ChatGPT export ZIP, its extracted folder or just the conversations JSON files. Include the folder or ZIP for attachments.</p>
         <details>
           <summary>Load one chat or task by link</summary>
           <div class="line">
@@ -58,6 +62,13 @@
         </div>
         <div class="line">
           <input type="search" class="grow" id="search" placeholder="Search by title" aria-label="Search by title">
+          <select id="kind" aria-label="Item type" hidden>
+            <option value="all">All types</option>
+            <option value="chatgpt">ChatGPT chats</option>
+            <option value="codex">Codex cloud tasks</option>
+            <option value="project">Project instructions and files</option>
+            <option value="file">Library files and images</option>
+          </select>
           <select id="scope" aria-label="Archive status">
             <option value="all">All history</option>
             <option value="active">Active</option>
@@ -85,9 +96,12 @@
           </select>
         </div>
         <label><input type="checkbox" id="metadata" checked> Metadata (dates, model, link)</label>
+        <label><input type="checkbox" id="includeFiles" checked> Include uploads, generated files, images, Canvas documents and code</label>
+        <p id="fileHint" class="hint">Files from every branch go into a ZIP. Check manifest.json for unavailable files and incomplete edits.</p>
+        <p id="transcriptHint" class="hint" hidden>Transcript only. Project files, Library files and images are hidden from the list.</p>
         <label><input type="checkbox" id="thinking"> Include available thinking summaries</label>
         <label><input type="checkbox" id="tools"> Include tool calls, results and diffs</label>
-        <p class="hint">Review exports before sharing. Tool output can contain private code, paths and secrets. Attachments are referenced by name when available.</p>
+        <p class="hint">Review exports before sharing. Tool output can contain private code, paths and secrets. Open downloaded files only if you trust their contents.</p>
         <div class="line" id="actions" hidden>
           <button class="primary" id="save" disabled>Download selected</button>
           <button id="saveAll">Download all matches</button>
@@ -109,9 +123,11 @@
   <script src="lib/utils.js"></script>
   <script src="lib/files.js"></script>
   <script src="lib/exporter.js"></script>
+  <script src="lib/openai-history.js"></script>
   <script src="lib/openai-api.js"></script>
   <script src="lib/openai-files.js"></script>
   <script src="lib/openai-transcripts.js"></script>
+  <script src="lib/openai-assets.js"></script>
   <script src="lib/openai-export.js"></script>
   <script src="openai.js"></script>
 </body>

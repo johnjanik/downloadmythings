@@ -42,7 +42,7 @@ A temporary add-on is removed when Firefox closes. A signed build that stays ins
 
 ## 3. First run
 
-For ChatGPT chats and Codex, click the extension icon and choose **ChatGPT & Codex**. Sign in to chatgpt.com for web access or choose local files. [The export guide](OPENAI.md) covers both workflows.
+For ChatGPT chats and Codex, click the extension icon and choose **ChatGPT & Codex**. Sign in to chatgpt.com and choose **All web data → Load history → Download all matches** for a workspace backup. You can also select local files. [The export guide](OPENAI.md) covers both workflows.
 
 ### Claude
 
