@@ -58,6 +58,64 @@ describe('ChatGPT and Codex web access', () => {
     expect(calls.slice(1).map(({ url }) => url.searchParams.get('offset'))).toEqual(['0', '1', '0', null]);
   });
 
+  it('loads both Codex lists after multiple ChatGPT pages despite a smaller Codex page limit', async () => {
+    const calls = mock(({ pathname, searchParams: q }) => {
+      if (pathname === '/backend-api/conversations' && q.get('is_archived') === 'false') {
+        return json({ items: [{ id: 'chat-' + q.get('offset') }], total: 3 });
+      }
+      if (pathname !== '/backend-api/wham/tasks/list') return json({ items: [], cursor: null });
+      const filter = q.get('task_filter');
+      const limit = Number(q.get('limit'));
+      if (limit < 1 || limit > 19) return json({ detail: 'invalid page size' }, 400);
+      const start = Number(q.get('cursor'));
+      const count = Math.min(limit, 41 - start);
+      const items = Array.from({ length: count }, (_, i) => ({ id: filter + '-' + (start + i) }));
+      return json({ items, cursor: start + count < 41 ? String(start + count) : null });
+    });
+    const client = await createOpenAIClient(new AbortController().signal);
+    const { rows, warnings } = await client.list('all');
+    expect(warnings).toEqual([]);
+    expect(rows.filter((item) => item.source === 'chatgpt')).toHaveLength(3);
+    for (const archived of [false, true]) {
+      const tasks = rows.filter((item) => item.source === 'codex' && item.archived === archived);
+      expect(tasks).toHaveLength(41);
+      expect(tasks[40].id).toBe(archived ? 'archived-40' : 'current-40');
+    }
+    expect(calls.filter(({ url }) => url.pathname.endsWith('/conversations'))
+      .every(({ url }) => url.searchParams.get('limit') === '50')).toBe(true);
+  });
+
+  it('can switch to the Codex default page size without losing the failing cursor or archive filter', async () => {
+    const calls = mock(({ searchParams: q }) => {
+      if (q.get('task_filter') === 'current') return json({ items: [], cursor: null });
+      if (!q.has('cursor')) return json({ items: [{ id: 'first' }], cursor: 'abc+/=' });
+      if (q.has('limit')) return json({}, 400);
+      if (q.get('cursor') === 'abc+/=') return json({ items: [{ id: 'next' }], cursor: 'last' });
+      return json({ items: [{ id: 'last' }], cursor: null });
+    });
+    const client = await createOpenAIClient(new AbortController().signal);
+    const { rows, warnings } = await client.list('codex');
+    expect(warnings).toEqual([]);
+    expect(rows.map((item) => item.id)).toEqual(['first', 'next', 'last']);
+    expect(rows.every((item) => item.archived)).toBe(true);
+    expect(calls.slice(3).map(({ url }) => [url.searchParams.get('cursor'), url.searchParams.get('limit')]))
+      .toEqual([['abc+/=', '19'], ['abc+/=', null], ['last', null]]);
+  });
+
+  it('keeps partial Codex results and reports a persistent HTTP 400 after one fallback', async () => {
+    const calls = mock(({ searchParams: q }) => {
+      if (q.get('task_filter') === 'archived') return json({ items: [{ id: 'old' }], cursor: null });
+      return q.has('cursor') ? json({ detail: 'private' }, 400) : json({ items: [{ id: 'new' }], cursor: 'opaque' });
+    });
+    const client = await createOpenAIClient(new AbortController().signal);
+    const { rows, warnings } = await client.list('codex');
+    expect(rows.map((item) => item.id)).toEqual(['new', 'old']);
+    expect(calls).toHaveLength(5);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(/Active.*400/);
+    expect(warnings[0]).not.toMatch(/private|opaque/);
+  });
+
   it('uses Codex task filters and opaque cursors, and stops repeated cursors', async () => {
     const calls = mock(({ searchParams: q }) => {
       if (q.get('task_filter') === 'archived') return json({ items: [{ id: 'task_3' }], cursor: null });

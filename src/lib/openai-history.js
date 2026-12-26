@@ -5,6 +5,7 @@ if (typeof module !== 'undefined' && module.exports) Object.assign(globalThis, r
 async function openAIHistory(source, get, signal, report = () => {}) {
   const rows = new Map();
   const warnings = [];
+  const codexTasks = 'wham/tasks/list';
   let stopped = false;
   let skipped = 0;
   const valid = (id) => typeof id === 'string' && /^[\w-]+$/.test(id);
@@ -38,7 +39,16 @@ async function openAIHistory(source, get, signal, report = () => {}) {
     let offset = 0;
     for (;;) {
       if (mode === 'offset') query.set('offset', String(offset));
-      const page = await get(path + '?' + query);
+      let page;
+      try {
+        page = await get(path + '?' + query);
+      } catch (error) {
+        // If Codex rejects the page size, let it choose its default for
+        // this and all later pages. Keep the same filter and opaque cursor.
+        if (signal.aborted || path !== codexTasks || error.status !== 400 || !query.has('limit')) throw error;
+        query.delete('limit');
+        continue;
+      }
       if (!Array.isArray(page?.items)) throw new Error(t('Unrecognized history response.'));
       const before = seen.size;
       for (const item of page.items) {
@@ -86,7 +96,8 @@ async function openAIHistory(source, get, signal, report = () => {}) {
       const label = archived ? t('Archived history may be incomplete.') : t('Active history may be incomplete.');
       const visit = (item) => history(kind, item, archived);
       await attempt(kind + ' · ' + label, () => kind === 'codex'
-        ? pages('wham/tasks/list', { limit: '50', task_filter: archived ? 'archived' : 'current' }, visit)
+        // Codex can reject limits of 20 or more with HTTP 400.
+        ? pages(codexTasks, { limit: '19', task_filter: archived ? 'archived' : 'current' }, visit)
         : pages('conversations', { limit: '50', order: 'updated', is_archived: String(archived) }, visit, 'offset'));
     }
   }
