@@ -232,9 +232,10 @@ var openAITranscripts = (function () {
       let message;
       if (row.type === 'response_item') {
         message = codexItem(item, '', options);
-        if (onItem && (message || item.type === 'image_generation_call')) onItem(item);
+        if (onItem) onItem(item);
       }
       if (row.type === 'event_msg' && !hidden(item)) {
+        if (onItem && item.type === 'turn_diff') onItem(item);
         if (item.type === 'user_message') message = { role: 'user', text: text(item.message) };
         if (item.type === 'agent_message') message = { role: 'assistant', text: text(item.message) };
         if (item.type === 'agent_reasoning') message = codexItem(item, 'assistant', options);

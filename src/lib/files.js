@@ -47,7 +47,7 @@ function contentByteLength(content) {
 async function sha256Hex(content) {
   const bytes = typeof content === 'string'
     ? new TextEncoder().encode(content)
-    : new Uint8Array(await content.arrayBuffer());
+    : ArrayBuffer.isView(content) ? content : new Uint8Array(await content.arrayBuffer());
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }

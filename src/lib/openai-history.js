@@ -79,6 +79,7 @@ async function openAIHistory(source, get, signal, report = () => {}) {
   }
 
   function history(kind, item, archived, project) {
+    if (kind === 'codex' && item?.task) item = item.task;
     if (!valid(item?.id)) { skipped++; return; }
     const row = add({
       source: kind, id: item.id, title: item.title || item.id,
@@ -87,8 +88,42 @@ async function openAIHistory(source, get, signal, report = () => {}) {
       updated_at: item.update_time ?? item.updated_at
     });
     // The same chat can appear in general history and a project.
-    if (project) row.project = project;
+    if (kind === 'codex') {
+      const env = item.environment || item.task_status_display?.environment;
+      const id = item.environment_id || env?.id;
+      if (project) row.environment = project;
+      else if (valid(id)) row.environment = { id, title: env?.label || item.environment_label || id };
+    } else if (project) row.project = project;
     return row.id;
+  }
+
+  // The two dashboard lists can both be empty even when a workspace
+  // has environments. Ask for all tasks within each environment, keeping
+  // one copy of overlapping results. Do not export environment secrets.
+  async function codexProjects() {
+    const hasTasks = () => [...rows.values()].some((row) => row.source === 'codex');
+    const all = (project) => pages(codexTasks, {
+      limit: '19', task_filter: 'all', ...(project && { environment_id: project.id })
+    }, (item) => history('codex', item, null, project));
+    if (!hasTasks()) await attempt(t('Codex task list may be incomplete.'), () => all());
+    const projects = new Map();
+    await attempt(t('Codex environments may be missing.'), async () => {
+      const result = await get('wham/environments');
+      const items = Array.isArray(result) ? result : result?.environments || result?.items;
+      if (!Array.isArray(items)) throw new Error(t('Unrecognized history response.'));
+      for (const env of items) {
+        if (!valid(env?.id)) { skipped++; continue; }
+        const project = { id: env.id, title: env.label || env.name || env.id };
+        projects.set(project.id, project);
+        add({ ...project, source: 'environment', archived: env.archived ?? null,
+          created_at: env.created_at, updated_at: env.updated_at });
+      }
+    });
+    for (const project of projects.values()) {
+      if (stopped) break;
+      await attempt(t('Codex tasks may be missing for {0}.', project.title), () => all(project));
+    }
+    if (!stopped && !hasTasks()) warnings.push(t('No Codex cloud tasks were returned. Check the workspace or add local Codex sessions.'));
   }
 
   async function chats(kind) {
@@ -142,7 +177,8 @@ async function openAIHistory(source, get, signal, report = () => {}) {
           if (!folders.has(item.id)) folders.set(item.id, [...names, { id: item.id, title: item.name || item.id }]);
         } else if (valid(item.file_id) || (item.kind === 'file' && /^(?:lib)?file[-_]/.test(item.id))) {
           const id = valid(item.file_id) ? item.file_id : item.id;
-          add({ source: 'file', id, title: item.name || item.file_name || id, libraryId: item.id,
+          add({ source: 'file', id, title: item.name || item.file_name || id, libraryId: item.id, mime: item.mime_type,
+            conversationId: valid(item.conversation_id) ? item.conversation_id : null,
             created_at: item.record_creation_time || item.created_at, updated_at: item.updated_at,
             archived: null, folders: names });
         } else skipped++;
@@ -167,7 +203,10 @@ async function openAIHistory(source, get, signal, report = () => {}) {
   }
 
   if (source !== 'codex') await chats('chatgpt');
-  if (source !== 'chatgpt') await chats('codex');
+  if (source !== 'chatgpt') {
+    await chats('codex');
+    if (!stopped) await codexProjects();
+  }
   if (source !== 'codex' && !stopped) await projects();
   if (source === 'all' && !stopped) await library();
   if (skipped) warnings.push(t('Skipped {0} unrecognized web items.', skipped));

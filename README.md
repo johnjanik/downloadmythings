@@ -8,12 +8,12 @@ DownloadMyThings is an independent project. It is not affiliated with or endorse
 
 Open **ChatGPT & Codex** at the top of the panel. This opens a separate tab and works without a Claude account.
 
-- For a workspace backup, choose **All web data → Load history → Download all matches**. This combines active and archived ChatGPT chats, project chats, project instructions and files, Codex cloud tasks, Library files and generated images.
+- Keep a signed-in ChatGPT tab open. Choose **All web data → Export everything** for a fresh backup including saved memories, or **Load history** for more control. This combines active and archived ChatGPT chats, project chats, project instructions and files, Codex cloud tasks, Library files and generated images.
 - **ChatGPT** and **Codex cloud** let you export one source. You can also load one chat or task by link, or use the tab where you opened the panel.
 - **Open ChatGPT files** reads a data export ZIP or conversation JSON files offline. **Open export folder** reads an extracted export.
-- **Local Codex** reads session JSONL files from the CLI, IDE or desktop app. Add the `sessions` and `archived_sessions` folders separately.
+- **Local Codex** reads session JSONL files from the CLI, IDE or desktop app. Add the `sessions` and `archived_sessions` folders separately. Use **Add project folder…** for the full source tree on disk.
 
-Files are included by default with Markdown, plain text and JSON. The ZIP can contain uploads, generated files, images, Canvas documents and code. Enable tool output to include available Codex diffs. Choose JSON to keep alternate visible branches. PDF prints transcripts only.
+Files are included by default with Markdown, plain text and JSON. The ZIP can contain uploads, generated files, images, Canvas documents and code. Available Codex patches and recoverable source are included by default. Use **Select from previous manifest…** after loading history to retry incomplete items. Choose JSON to keep alternate visible branches. PDF prints transcripts only.
 
 Check the list warnings and the ZIP’s `manifest.json` for missing files, incomplete edits and failed items. [The export guide](docs/OPENAI.md) covers file locations, permissions and what each source returns.
 
@@ -57,7 +57,7 @@ English, العربية (Arabic), العربية الشامية (Levantine Arabi
 - Web exports read your signed-in session on `claude.ai` or, with optional permission, `chatgpt.com`. Local input files stay on your computer.
 - No analytics, licence server or install ID. See [Privacy](docs/PRIVACY.md) for details.
 - It changes your account only when you ask it to: moving chats into a project and deleting chats, each after a confirmation that states how many chats are affected. Everything else only reads.
-- The in-page button and content scripts run only on `claude.ai`. The ChatGPT and Codex exporter makes read-only requests. No extension page is exposed to websites.
+- The in-page button runs only on `claude.ai`. The read-only ChatGPT exporter can retry file requests through an open `chatgpt.com` tab and download signed files from `files.oaiusercontent.com`. No extension page is exposed to websites.
 - The source is public under the MIT licence, and release ZIPs are built reproducibly from a tagged commit, so a build can be checked against the code.
 
 ## Install

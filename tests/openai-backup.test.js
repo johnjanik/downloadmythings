@@ -1,0 +1,322 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
+import api from '../src/lib/openai-api.js';
+import exporting from '../src/lib/openai-export.js';
+import offline from '../src/lib/openai-files.js';
+import inputs from './openai-fixtures.js';
+
+const JSZip = createRequire(import.meta.url)('../src/vendor/jszip.min.js');
+const signal = new AbortController().signal;
+const settings = { format: 'markdown', includeFiles: true, includeCode: true, includeSnippets: true, accountLayout: true };
+const json = (data, status = 200) => new Response(JSON.stringify(data), { status });
+const session = { accessToken: 'fixture-token', account: { id: 'test' } };
+const signed = (id) => json({ download_url: '/backend-api/estuary/content?sig=very-private&id=' + id });
+const sha = (data) => createHash('sha256').update(data).digest('hex');
+
+async function webClient(handler) {
+  vi.stubGlobal('fetch', async (address, init) => {
+    const url = new URL(address);
+    if (url.pathname === '/api/auth/session') return json(session);
+    return handler(url, init);
+  });
+  return api.createOpenAIClient(signal);
+}
+
+async function backup(rows, client, options = {}) {
+  vi.stubGlobal('JSZip', JSZip);
+  const download = vi.fn();
+  vi.stubGlobal('downloadFile', download);
+  const manifest = await exporting.exportOpenAIZip(rows, { ...settings, ...options }, client, { signal, report() {} });
+  const [file, name] = download.mock.calls[0];
+  const zip = await JSZip.loadAsync(await file.arrayBuffer(), { checkCRC32: true });
+  const report = await zip.file('manifest.json').async('string');
+  expect(report).not.toMatch(/fixture-token|very-private|secret-data/);
+  expect(JSON.parse(report)).toEqual(manifest);
+  return { manifest, zip, name };
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('full web backups', () => {
+  it('recovers refused file bytes across a 483-item export, keeping real originals separate from snippets', async () => {
+    const types = { pdf: '%PDF-1.7\n%fixture\n%%EOF', md: '# Example', tex: '\\documentclass{article}',
+      py: 'print(1)', c: 'int main() {}', swift: 'print("Swift")', zip: 'PK\u0003\u0004' };
+    const extensions = Object.keys(types);
+    const rows = [
+      ...Array.from({ length: 179 }, (_, i) => ({ source: 'chatgpt', id: 'chat-' + i, title: 'Chat' })),
+      ...Array.from({ length: 6 }, (_, i) => ({ source: 'project', id: 'g-p-' + i, title: 'Project ' + i })),
+      ...Array.from({ length: 298 }, (_, i) => ({ source: 'file', id: 'file_' + i, libraryId: 'libfile_' + i,
+        title: 'Document-' + i + '.' + extensions[i % extensions.length] }))
+    ];
+    let refusals = 0;
+    const client = await webClient(({ pathname, searchParams }, init) => {
+      if (pathname.includes('/conversation/')) {
+        const chat = inputs.chat(pathname.split('/').pop());
+        chat.mapping.user.message.metadata.attachments = [];
+        chat.mapping.user.message.content.parts = ['Review'];
+        chat.mapping.answer.message.content.parts = ['~~~python\nprint(2)\n~~~'];
+        return json(chat);
+      }
+      if (pathname.includes('/gizmos/')) return json({ gizmo: { instructions: 'Instructions' }, files: [] });
+      if (pathname.includes('/files/download/')) return signed(pathname.split('/').pop());
+      if (pathname === '/backend-api/estuary/content') {
+        expect(init.headers).toEqual({});
+        if (init.credentials === 'omit') {
+          refusals++;
+          return json({ error: 'secret-data' }, 403);
+        }
+        const id = Number(searchParams.get('id').slice(5));
+        const content = types[extensions[id % extensions.length]];
+        return new Response(content, { headers: { 'content-type': 'application/octet-stream' } });
+      }
+      throw new Error('unexpected call');
+    });
+    const { zip, manifest } = await backup(rows, client);
+    expect(refusals).toBe(1);
+    expect(manifest.requested).toBe(483);
+    expect(manifest.saved).toHaveLength(483);
+    expect(manifest.failures).toEqual([]);
+    expect(manifest.files.missing).toBe(0);
+    expect(manifest.counts).toMatchObject({ chats: 179, projects: 6, originals: 298, snippets: 179, inline: 6 });
+    let total = 0;
+    for (const row of manifest.saved.filter((row) => row.source === 'file')) {
+      const entry = row.files[0];
+      const contents = await zip.file(row.path).async('nodebuffer');
+      expect(contents.toString()).toBe(types[row.path.split('.').pop()]);
+      expect(sha(contents)).toBe(entry.sha256);
+      total += contents.length;
+    }
+    expect(manifest.counts.originalBytes).toBe(total);
+    expect(zip.file(/\/snippets\/Code\.py$/)).toHaveLength(179);
+  }, 20000);
+
+  it('uses a real Library content URL after denied lookup, with no credentials on the file host', async () => {
+    const client = await webClient((url, init) => {
+      if (url.pathname === '/backend-api/files/download/file_a') return json({}, 403);
+      if (url.pathname === '/backend-api/files/library/files/libfile_a/content_url') {
+        return json({ content_url: 'https://files.oaiusercontent.com/file_a?sig=very-private' });
+      }
+      expect(url.origin).toBe('https://files.oaiusercontent.com');
+      expect(init).toMatchObject({ headers: {}, credentials: 'omit', redirect: 'error' });
+      return new Response('print("OK")');
+    });
+    const result = await client.download({ id: 'file_a', libraryId: 'libfile_a' });
+    expect(result.source).toBe('library');
+    expect(new TextDecoder().decode(result.content)).toContain('print');
+  });
+
+  it('rejects an HTML or JSON error, empty download and mislabelled PDF, keeping later files after a signed 401', async () => {
+    const client = await webClient(({ pathname, searchParams }) => {
+      if (pathname !== '/backend-api/estuary/content') {
+        return signed(pathname.split('/').find((name) => name.startsWith('file_')));
+      }
+      switch (searchParams.get('id')) {
+        case 'file_0': return json({ details: 'secret-data' }, 401);
+        case 'file_1': return new Response('<html>sign in</html>', { headers: { 'content-type': 'text/html' } });
+        case 'file_2': return new Response('');
+        case 'file_3': return new Response('not a PDF');
+        case 'file_4': return new Response('{}', { headers: { 'content-type': 'application/json' } });
+        default: return new Response('%PDF-1.7 real');
+      }
+    });
+    const rows = Array.from({ length: 6 }, (_, i) => ({ source: 'file', id: 'file_' + i, title: i + '.pdf' }));
+    const { manifest, zip } = await backup(rows, client);
+    expect(manifest.failures).toHaveLength(5);
+    expect(manifest.failures[0].files[0]).toMatchObject({ status: 401, stage: 'content' });
+    expect(manifest.failures[3].files[0].stage).toBe('validation');
+    expect(manifest.counts.originals).toBe(1);
+    expect(zip.file(/\.pdf$/).map((item) => item.name)).toEqual(['Library/5.pdf']);
+  });
+
+  it('restores the project context and keeps a later valid reference after a failed attempt', async () => {
+    const project = { source: 'project', title: 'Math', id: 'g-p-1' };
+    const file = { source: 'file', id: 'file_one', title: 'a.tex', libraryId: 'libfile_one' };
+    const client = await webClient(({ pathname, searchParams }, init) => {
+      if (pathname.includes('/gizmos/')) return json({ files: [{ file_id: 'file_one', name: 'a.tex' }] });
+      if (pathname.endsWith('/estuary/content')) return new Response('\\chapter{Test}');
+      if (init.headers['ChatGPT-Project-Id'] !== project.id || searchParams.get('gizmo_id') !== project.id) return json({}, 404);
+      return signed('file_one');
+    });
+    const { manifest, zip } = await backup([file, project], client);
+    expect(manifest.failures).toEqual([]);
+    expect(manifest.files).toEqual({ saved: 1, missing: 0, incomplete: 0 });
+    expect(manifest.saved[0].path).toBe('Projects/Math/files/a.tex');
+    expect(zip.file('Projects/Math/manifest.json')).toBeTruthy();
+  });
+
+  it('keeps a labelled extracted text fallback, never a fake PDF, and honors files-only exports', async () => {
+    const chat = inputs.chat();
+    chat.mapping.user.message.metadata.attachments = [{ id: 'file-doc', name: 'doc.pdf', extracted_text: 'Readable text' }];
+    chat.mapping.user.message.content.parts = ['Review'];
+    const row = { source: 'chatgpt', id: 'one', read: () => chat };
+    const { manifest, zip, name } = await backup([row], null, { includeChats: false, zipFilename: 'Docs.zip' });
+    expect(name).toBe('Docs.zip');
+    expect(zip.file(/\.pdf$/)).toHaveLength(0);
+    expect(zip.file(/\.md$/)).toHaveLength(0);
+    expect(await zip.file(/doc.pdf.txt$/)[0].async('string')).toBe('Readable text');
+    expect(manifest.counts).toMatchObject({ extractedText: 1, originals: 0 });
+  });
+
+  it('only selects matching rows from old manifests, ignoring untrusted names and URLs', () => {
+    const rows = ['1', '2', '3'].map((id) => ({ id, source: 'chatgpt' }));
+    const report = { failures: [{ id: '2', source: 'chatgpt', url: 'https://evil.test' }, { source: 'file', id: '3' }],
+      saved: [{ ...rows[0], files: [{ fidelity: 'missing' }] }, { ...rows[2], files: [{ fidelity: 'original' }] }] };
+    expect(exporting.openAIRetryRows(rows, report)).toEqual({ matches: rows.slice(0, 2), unmatched: 1 });
+  });
+});
+
+describe('Codex projects, source and document files', () => {
+  it('groups local Codex sessions by project without exporting the full working directory', async () => {
+    const logs = ['a', 'b'].map((id) => new File([
+      inputs.rollout(id).replace('NEVER private', '/Users/secret-data/Project')
+    ], 'rollout-' + id + '.jsonl'));
+    const { rows } = await offline.indexCodexFiles(logs, signal);
+    const { zip } = await backup(rows, null);
+    expect(zip.file(/^Codex\/Project\/Unclassified\/.+\.md$/)).toHaveLength(2);
+    expect(zip.file('Codex/Project/manifest.json')).toBeTruthy();
+    expect(Object.keys(zip.files).join()).not.toContain('secret-data');
+  });
+
+  it('finds nested Codex tasks with empty global lists, exports environment metadata and source without tool logs', async () => {
+    const client = await webClient(({ pathname, searchParams }) => {
+      if (pathname.endsWith('/environments')) return json([{ id: 'env', label: 'Mobile', setup_script: 'secret-data' }]);
+      if (pathname.endsWith('/tasks/list')) {
+        if (!searchParams.has('environment_id')) return json({ items: [] });
+        expect(searchParams.get('environment_id')).toBe('env');
+        expect(searchParams.get('task_filter')).toBe('all');
+        if (searchParams.has('cursor')) return json({ items: [{ task: { id: 'second', archived: true } }] });
+        return json({ items: [{ id: 'task_a', archived: false }], cursor: 'next' });
+      }
+      const data = inputs.task();
+      data.current_diff_task_turn = { output_diff: { diff: [
+        'diff --git a/Sources/Main.swift b/Sources/Main.swift',
+        'new file mode 100644', '--- /dev/null', '+++ b/Sources/Main.swift',
+        '@@ -0,0 +1,2 @@', '+import Foundation', '+print("OK")', ''
+      ].join('\n') } };
+      if (pathname.endsWith('/turns')) return json({ turns: [data.current_user_turn, data.current_assistant_turn] });
+      return json(data);
+    });
+    const { rows, warnings } = await client.list('codex');
+    expect(warnings).toEqual([]);
+    expect(rows.map((row) => row.id)).toEqual(['env', 'task_a', 'second']);
+    expect(JSON.stringify(rows)).not.toContain('secret-data');
+    const { zip, manifest } = await backup(rows, client);
+    expect(manifest.counts).toMatchObject({ environments: 1, codex: 2, reconstructed: 2 });
+    const path = 'Codex/Mobile/Active/Fix tests/';
+    expect(zip.file('Codex/Mobile/environment.json')).toBeTruthy();
+    expect(zip.file('Codex/Mobile/manifest.json')).toBeTruthy();
+    expect(zip.file(path + 'artifacts.json')).toBeTruthy();
+    expect(await zip.file(path + 'files/Sources/Main.swift').async('string')).toBe('import Foundation\nprint("OK")\n');
+    expect(await zip.file(path + 'Fix tests.md').async('string')).not.toContain('diff --git');
+    expect(zip.file(/^Codex\/Mobile\/Archived\/.*Main\.swift/)).toHaveLength(1);
+  });
+
+  it('rebuilds added and updated code from local patches, preserving incomplete edits as patches only', async () => {
+    const log = inputs.rollout() + '\n' + [
+      ['*** Add File: src/tool.py', '+print(1)', '*** Add File: lib/math.c', '+int count = 3;'],
+      ['*** Update File: src/tool.py', '@@', '-print(1)', '+print(2)'],
+      ['*** Update File: ../unknown.md', '@@', '-missing', '+partial']
+    ].map((lines) => JSON.stringify({ type: 'response_item', payload: { type: 'custom_tool_call',
+      name: 'apply_patch', input: ['*** Begin Patch', ...lines, '*** End Patch'].join('\n') } })).join('\n');
+    const row = { source: 'local', id: 'local1', title: 'Session', read: () => log };
+    const { zip, manifest } = await backup([row], null);
+    expect(await zip.file(/files\/src\/tool.py$/)[0].async('string')).toBe('print(2)\n');
+    expect(await zip.file(/files\/lib\/math.c$/)[0].async('string')).toBe('int count = 3;\n');
+    expect(zip.file(/\.patch$/)).toHaveLength(3);
+    expect(zip.file(/unknown\.md/)).toHaveLength(0);
+    expect(manifest.files.missing).toBe(1);
+    expect(manifest.counts.reconstructed).toBe(2);
+    expect(Object.keys(zip.files).join()).not.toContain('../');
+    const plain = await exporting.openAIFile(row, { ...settings, includeCode: false }, null);
+    expect(plain.files).toEqual([]);
+  });
+
+  it('uses the selected local project folder and preserves arbitrary file types and nested paths offline', async () => {
+    const file = (path, contents) => Object.assign(new File([contents], path.split('/').pop()), { webkitRelativePath: path });
+    const { rows } = offline.indexCodexProject([
+      file('Notes/docs/chapter.tex', '\\section{Math}'), file('Notes/src/main.swift', 'print("Hello")'),
+      file('Notes/src/main.c', 'int main(void) {}'), file('Notes/src/script.py', 'print(123)'),
+      file('Notes/guide.md', '# Read me'), file('Notes/extra/board.kicad_sch', new Uint8Array([0, 1, 254])),
+      file('Notes/figure.pdf', '%PDF-1.7')
+    ]);
+    const { zip, manifest } = await backup(rows, null);
+    expect(manifest.counts.originals).toBe(7);
+    expect(await zip.file('Codex/Notes/files/docs/chapter.tex').async('string')).toBe('\\section{Math}');
+    expect([...await zip.file('Codex/Notes/files/extra/board.kicad_sch').async('uint8array')]).toEqual([0, 1, 254]);
+    expect(() => offline.indexCodexProject([file('Notes/../outside', 'no')])).toThrow('Invalid');
+  });
+
+  it('keeps named code blocks, language aliases, visible Python and uploaded pointer files separate', async () => {
+    const chat = inputs.chat();
+    chat.mapping.user.message.metadata.attachments = [{ pointer: 'sediment://file_x', fileName: 'input.pdf' }];
+    chat.mapping.user.message.content.parts = ['Review'];
+    chat.mapping.answer.message.content.parts = [
+      '~~~latex', '\\begin{equation}', '~~~', '~~~python3 title="source.py"', 'print(0)', '~~~',
+      '<CodeBlock language={"swift"} filename="View.swift">let x = 1</CodeBlock>'
+    ];
+    chat.mapping.script = { parent: 'user', message: { author: { role: 'assistant' }, recipient: 'python',
+      content: { content_type: 'code', text: 'print(1)' } } };
+    const row = { source: 'chatgpt', id: 'chat1', read: () => chat,
+      readAsset: ({ id }) => { expect(id).toBe('file_x'); return { content: '%PDF-1.7 data' }; } };
+    const { manifest, zip } = await backup([row], null);
+    expect(manifest.counts).toMatchObject({ originals: 1, snippets: 4 });
+    expect(manifest.files.saved).toBe(1);
+    for (const name of ['Code.tex', 'source.py', 'View.swift', 'Code.py', 'input.pdf']) {
+      expect(Object.keys(zip.files).some((path) => path.endsWith('/' + name))).toBe(true);
+    }
+  });
+});
+
+describe('long exports', () => {
+  it('refreshes an expired session once and refuses to change workspaces', async () => {
+    for (const account of ['test', 'different']) {
+      let attempt = 0;
+      const headers = [];
+      vi.stubGlobal('fetch', async (address, init) => {
+        if (address.endsWith('/api/auth/session')) {
+          return json(attempt++ === 0 ? session : { account: { id: account }, accessToken: 'fresh' });
+        }
+        headers.push(init.headers.Authorization);
+        return init.headers.Authorization === 'Bearer fresh' ? json(inputs.chat()) : json({}, 401);
+      });
+      const client = await api.createOpenAIClient(signal);
+      const row = { source: 'chatgpt', id: 'chat1' };
+      if (account === 'test') {
+        expect((await client.detail(row)).id).toBe('chat1');
+        expect(headers).toEqual(['Bearer fixture-token', 'Bearer fresh']);
+      } else {
+        await expect(client.detail(row)).rejects.toMatchObject({ status: 401 });
+        expect(headers).toEqual(['Bearer fixture-token']);
+      }
+      expect(attempt).toBe(2);
+    }
+  });
+
+  it('honors extended file rate limits without losing remaining chat transcripts', async () => {
+    let calls = 0;
+    const client = await webClient(({ pathname }) => {
+      if (pathname.includes('/conversation/')) return json(inputs.chat());
+      calls++;
+      return new Response('', { status: 429, headers: { 'Retry-After': '600' } });
+    });
+    const { manifest } = await backup([
+      { source: 'file', id: 'file_unavailable', title: 'hold.pdf' },
+      { source: 'file', id: 'file_next', title: 'next.pdf' },
+      { source: 'chatgpt', id: 'chat1' }
+    ], client);
+    expect(calls).toBe(1);
+    expect(manifest.failures.map((item) => item.files[0].stage)).toEqual(['lookup', 'not-requested']);
+    expect(manifest.counts.chats).toBe(1);
+  });
+
+  it('preserves the diagnostic manifest and retry selection even if every file is denied', async () => {
+    const rows = [{ source: 'file', id: 'file_no', title: 'report.pdf' }];
+    const client = await webClient(() => json({ error: 'secret-data' }, 403));
+    const { manifest, zip } = await backup(rows, client);
+    expect(manifest.saved).toEqual([]);
+    expect(manifest.failures[0].files[0]).toMatchObject({ stage: 'lookup', status: 403, fidelity: 'missing' });
+    expect(exporting.openAIRetryRows(rows, manifest).matches).toEqual(rows);
+    expect(Object.keys(zip.files)).toEqual(['manifest.json']);
+  });
+});

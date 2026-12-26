@@ -15,7 +15,7 @@
     "i18n": "node scripts/i18n.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "node tests/e2e/smoke.js"
+    "test:e2e": "node tests/e2e/smoke.js && node tests/e2e/openai-relay.js"
   },
   "devDependencies": {
     "vitest": "^3.2.4"

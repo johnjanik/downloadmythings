@@ -9,7 +9,7 @@ export const TARGETS = ['chrome', 'firefox'];
 export const FIREFOX_ADDON_ID = '{a419207e-b68e-4339-a2d2-dd10cca238bd}';
 
 const CLAUDE_HOST = 'https://claude.ai/*';
-const CHATGPT_HOST = 'https://chatgpt.com/*';
+const CHATGPT_HOSTS = ['https://chatgpt.com/*', 'https://files.oaiusercontent.com/*'];
 const PANEL_PAGE = 'panel.html';
 
 const ICONS = {
@@ -60,7 +60,7 @@ export function buildManifest(target, version) {
       ...shared,
       permissions: ['storage', 'scripting', 'sidePanel', 'alarms'],
       host_permissions: [CLAUDE_HOST],
-      optional_host_permissions: [CHATGPT_HOST],
+      optional_host_permissions: CHATGPT_HOSTS,
       action: toolbarButton,
       side_panel: { default_path: PANEL_PAGE },
       background: { service_worker: 'background.js' },
@@ -73,7 +73,7 @@ export function buildManifest(target, version) {
       manifest_version: 2,
       ...shared,
       permissions: ['storage', 'tabs', 'alarms', CLAUDE_HOST],
-      optional_permissions: [CHATGPT_HOST],
+      optional_permissions: CHATGPT_HOSTS,
       browser_action: toolbarButton,
       sidebar_action: {
         default_title: 'DownloadMyThings',

@@ -3,6 +3,7 @@
 if (typeof module !== 'undefined' && module.exports) {
   Object.assign(globalThis, require('./utils.js'));
   globalThis.openAITranscripts = require('./openai-transcripts.js');
+  globalThis.openAICodeFiles = require('./openai-code.js');
 }
 
 var openAIAssets = (function () {
@@ -12,7 +13,10 @@ var openAIAssets = (function () {
   function documentName(title, type) {
     const name = text(title).trim() || 'Canvas';
     const language = text(type).replace(/^code\//, '').toLowerCase();
-    const ext = { js: '.js', ts: '.ts', py: '.py', react: '.jsx' }[language] || getFileExtension(language);
+    const ext = { js: '.js', ts: '.ts', py: '.py', python3: '.py', react: '.jsx', sh: '.sh', zsh: '.zsh',
+      objc: '.m', h: '.h', hpp: '.hpp', cc: '.cc', 'c++17': '.cpp', 'c++20': '.cpp', rs: '.rs', rb: '.rb',
+      'c99': '.c', 'c11': '.c', 'c17': '.c', 'swiftui': '.swift', 'mdx': '.mdx', 'diff': '.diff',
+      'patch': '.patch', 'tex': '.tex', 'latex': '.tex', 'plain': '.txt' }[language] || getFileExtension(language);
     const suffix = language && !['document', 'email', 'standard'].includes(language) && typeof ext === 'string' ? ext : '.md';
     return /\.[\w]{1,10}$/.test(name) ? name : name + suffix;
   }
@@ -130,9 +134,14 @@ var openAIAssets = (function () {
   }
 
   function snippets(body, add) {
-    const code = /^(?:\x60{3}|~~~)([\w+#.-]+)[^\n]*\n([\s\S]*?)\n(?:\x60{3}|~~~)\s*$|<CodeBlock\s+language=["']([^"']+)["']>([\s\S]*?)<\/CodeBlock>/gm;
+    const code = /^ {0,3}(\x60{3,}|~{3,})[ \t]*([^\r\n]*)\r?\n([\s\S]*?)\r?\n {0,3}\1[ \t]*\r?$|<CodeBlock\b([^>]*)>([\s\S]*?)<\/CodeBlock>/gm;
     for (const match of body.matchAll(code)) {
-      add({ kind: 'code', name: documentName('Code', match[1] || match[3]), content: match[2] ?? match[4] });
+      const attrs = match[2] || match[4] || '';
+      const lang = /\blanguage=\{?["']([^"']+)/i.exec(attrs)?.[1] || /^\.?([\w+#.-]+)/.exec(attrs)?.[1];
+      const title = /\b(?:file(?:name)?|title)=\{?(?:["']([^"']+)["']|([^\s}]+))/i.exec(attrs);
+      const named = title?.[1] || title?.[2] || (/^[\w-]+\.\w+$/.test(lang) ? lang : '');
+      if (!lang && !named) continue;
+      add({ kind: 'code', name: documentName(named || 'Code', lang), content: match[3] ?? match[5], fidelity: 'snippet' });
     }
   }
 
@@ -153,7 +162,7 @@ var openAIAssets = (function () {
     }
   }
 
-  function collect(row, data) {
+  function collect(row, data, options = {}) {
     const files = [];
     const seen = new Set();
     function add(file) {
@@ -165,25 +174,29 @@ var openAIAssets = (function () {
 
     function stored(file, kind, context) {
       if (!file) return;
-      const pointer = /^(?:sediment|file-service):\/\/([\w-]+)$/.exec(text(file.asset_pointer));
-      const libraryId = text(file.library_file_id);
-      const id = text(file.file_id) || pointer?.[1] || text(file.id) || libraryId;
-      const name = text(file.name) || text(file.file_name) || text(file.filename);
-      if (id || name || file.asset_pointer) add({ kind, id, name, libraryId, mime: file.mime_type, ...context });
+      const pointer = /^(?:sediment|file-service):\/\/([\w-]+)(?:[?#].*)?$/.exec(text(file.asset_pointer) || text(file.pointer));
+      const libraryId = text(file.library_file_id) || text(file.library_id);
+      const id = text(file.file_id) || text(file.fileId) || pointer?.[1] || text(file.id) || libraryId;
+      const name = text(file.name) || text(file.file_name) || text(file.filename) || text(file.fileName);
+      const extracted = text(file.extracted_text) || text(file.extracted_content);
+      const path = text(file.sandbox_path);
+      if (id || name || file.asset_pointer || path) add({ kind, id, name, libraryId, extracted, sandboxPath: path,
+        mime: file.mime_type || file.mimeType, ...context });
     }
 
     function attachments(item, role, context) {
       const kind = role === 'user' ? 'upload' : 'generated';
-      for (const file of [...array(item.metadata?.attachments), ...array(item.attachments), ...array(item.files)]) {
+      for (const file of [...array(item.metadata?.attachments), ...array(item.metadata?.files), ...array(item.attachments), ...array(item.files)]) {
         stored(file, kind, context);
       }
       for (const file of array(item.metadata?.generated_files)) stored(file, 'generated', context);
       for (const file of array(item.metadata?.content_references)) {
-        if (file?.type === 'file' && file.file_id) stored(file, kind, context);
+        if (file?.file_id || file?.library_file_id || file?.sandbox_path) stored(file, kind, context);
+        if (file?.data?.file_id) stored(file.data, kind, context);
       }
       const parts = array(item.content?.parts || item.content);
       for (const part of [...parts, item.content]) {
-        if (part?.asset_pointer || part?.file_id) stored(part, kind, context);
+        if (part?.asset_pointer || part?.file_id || part?.pointer || part?.library_file_id) stored(part, kind, context);
         if (part?.audio_asset_pointer?.asset_pointer) stored(part.audio_asset_pointer, kind, context);
       }
     }
@@ -191,36 +204,50 @@ var openAIAssets = (function () {
     if (row.source === 'project') {
       const info = data.gizmo || data;
       if (text(info.instructions)) add({ kind: 'instructions', name: 'instructions.md', content: info.instructions });
-      for (const file of array(data.files || info.files)) stored(file, 'project', { projectId: row.id });
+      for (const file of [...array(data.files), ...array(info.files), ...array(info.knowledge_files)]) {
+        stored(file.file || file, 'project', { projectId: row.id });
+      }
     } else if (row.source === 'file') {
       add({ kind: row.image ? 'image' : 'library', name: row.image ? '' : row.title,
-        id: row.id, libraryId: row.libraryId, conversationId: row.conversationId });
+        id: row.id, libraryId: row.libraryId, conversationId: row.conversationId, mime: row.mime });
     } else if (row.source === 'chatgpt') {
       const nodes = new Map(Object.entries(data?.mapping || {}));
       for (const [id, node] of nodes) {
         const message = node?.message;
         const role = message?.author?.role;
         if (openAITranscripts.hidden(message) || !['user', 'assistant', 'tool'].includes(role)) continue;
-        attachments(message, role, { conversationId: row.id });
+        const context = { conversationId: row.id, messageId: message.id || id, projectId: row.project?.id };
+        attachments(message, role, context);
+        if (options.includeSnippets && role === 'assistant' && message.content?.content_type === 'code' &&
+            (message.recipient === 'python' || message.content.language && (!message.recipient || message.recipient === 'all'))) {
+          const language = message.recipient === 'python' ? 'python' : message.content.language;
+          const content = openAITranscripts.parts(message.content);
+          if (content) add({ kind: 'code', name: documentName('Code', language), content, fidelity: 'snippet' });
+        }
+        if (role === 'user' && options.includeSnippets) snippets(openAITranscripts.parts(message.content), add);
         if (role !== 'assistant' || (message.recipient && message.recipient !== 'all') ||
             !['text', 'multimodal_text'].includes(message.content?.content_type)) continue;
         const body = openAITranscripts.parts(message.content);
         writingBlocks(message, body, add);
-        snippets(body, add);
+        if (options.includeSnippets !== false) snippets(body, add);
         const links = /sandbox:(\/mnt\/data\/(?:[^()\n<>]|\([^()\n]*\))+?)(?=\)|>|["'\n]|$)/g;
         for (const match of body.matchAll(links)) {
           let path = match[1].trim();
           try { path = decodeURIComponent(path); } catch (error) { /* keep literal percent signs */ }
-          add({ kind: 'sandbox', name: path.split('/').pop(), conversationId: row.id,
-            messageId: message.id || id, sandboxPath: path });
+          add({ kind: 'sandbox', name: path.split('/').pop(), ...context, sandboxPath: path });
         }
       }
       canvases(nodes, add);
     } else if (row.source === 'codex') {
-      for (const turn of openAITranscripts.cloudTurns(data, true, [])) {
-        for (const item of [...array(turn.input_items), ...array(turn.output_items)]) {
+      const turns = [...openAITranscripts.cloudTurns(data, true, [])];
+      const current = data.current_diff_task_turn;
+      if (current && !turns.some((turn) => turn === current || (current.id && turn.id === current.id))) turns.push(current);
+      for (const turn of turns) {
+        if (options.includeCode) codexChanges(turn, files);
+        for (const item of [...array(turn.input_items), ...array(turn.output_items), ...array(turn.worklog?.messages)]) {
           if (openAITranscripts.hidden(item) || ['developer', 'system'].includes(item.role || item.author?.role)) continue;
           embeddedImages(item, files);
+          if (options.includeCode) codexChanges(item, files);
           if (!item.type || item.type === 'message') attachments(item, item.role, {});
           if (['file', 'input_file', 'output_file'].includes(item.type)) stored(item, 'generated', {});
         }
@@ -229,19 +256,30 @@ var openAIAssets = (function () {
     return files;
   }
 
-  // Use only normalized Codex messages here, respecting the tool output
-  // setting. No commands are run or paths read from a local session.
-  function codexFiles(record, files) {
+  function codexChanges(item, files) {
+    if (openAITranscripts.hidden(item) || ['system', 'developer'].includes(item.role || item.author?.role)) return;
+    const diff = text(item.unified_diff) || text(item.diff) || text(item.output_diff?.diff) || text(item.output_diff);
+    if (diff) files.push({ kind: 'diff', name: 'Changes.diff', content: diff });
+    if (item.name !== 'apply_patch') return;
+    let patch = text(item.input) || text(item.arguments);
+    if (patch.startsWith('{')) {
+      try { patch = text(JSON.parse(patch).patch); } catch (error) { return; }
+    }
+    if (patch.startsWith('*** Begin Patch')) files.push({ kind: 'diff', name: 'Changes.patch', content: patch });
+  }
+
+  function codexFiles(record, files, options) {
     for (const message of record.messages) {
-      if (message.role === 'diff') files.push({ kind: 'diff', name: 'Changes.diff', content: message.text });
-      if (message.role === 'assistant') snippets(message.text, (file) => files.push(file));
-      if (message.role === 'tool' && message.text.startsWith('apply_patch\n*** Begin Patch')) {
+      if (message.role === 'diff' && !options.includeCode) files.push({ kind: 'diff', name: 'Changes.diff', content: message.text });
+      if (['user', 'assistant'].includes(message.role) && options.includeSnippets !== false) snippets(message.text, (file) => files.push(file));
+      if (!options.includeCode && message.role === 'tool' && message.text.startsWith('apply_patch\n*** Begin Patch')) {
         files.push({ kind: 'diff', name: 'Changes.patch', content: message.text.slice('apply_patch\n'.length) });
       }
     }
+    if (options.includeCode) openAICodeFiles(files);
   }
 
-  return { collect, codexFiles, embeddedImages };
+  return { collect, codexFiles, codexChanges, embeddedImages };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = openAIAssets;

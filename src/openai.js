@@ -9,6 +9,8 @@
   let shown = [];
   let warnings = [];
   let job;
+  let lastResult;
+  const standalone = (row) => ['project', 'file', 'environment', 'folder'].includes(row.source);
   let pageSize;
   const includeFiles = () => $('includeFiles').checked && $('format').value !== 'pdf';
 
@@ -31,7 +33,7 @@
         reject(new Error(t('This browser cannot request site access. Use a file or a current desktop browser.')));
         return;
       }
-      chrome.permissions.request({ origins: [DMT_CHATGPT_ORIGIN + '/*'] }, (granted) => {
+      chrome.permissions.request({ origins: [DMT_CHATGPT_ORIGIN + '/*', 'https://files.oaiusercontent.com/*'] }, (granted) => {
         if (chrome.runtime.lastError || !granted) reject(new Error(t('Allow access to chatgpt.com to load web history.')));
         else resolve();
       });
@@ -63,6 +65,8 @@
     $('all').indeterminate = selected.size > 0 && selected.size < shown.length;
     $('all').disabled = $('saveAll').disabled = !shown.length;
     $('save').disabled = !selected.size;
+    $('onlyFiles').disabled = !shown.length;
+    $('onlyChats').disabled = !shown.some((row) => !standalone(row));
   }
 
   function renderRows() {
@@ -88,8 +92,9 @@
       const scope = row.archived == null ? t('Unclassified') : row.archived ? t('Archived') : t('Active');
       const date = row.updated_at || row.created_at;
       const type = source === 'all' ? $('kind').querySelector('[value="' + row.source + '"]').textContent : '';
-      detail.textContent = [type, row.project?.title, ...(row.folders || []).map((folder) => folder.title),
-        !['file', 'project'].includes(row.source) && scope, date && new Date(date).toLocaleDateString(dmtLocaleTag())]
+      detail.textContent = [type, row.project?.title, row.environment?.title, ...(row.folders || []).map((folder) => folder.title),
+        row.source === 'folder' && tn('{n} file', '{n} files', row.files.length),
+        !standalone(row) && scope, date && new Date(date).toLocaleDateString(dmtLocaleTag())]
         .filter(Boolean).join(' · ');
       label.append(box, title, detail);
       li.append(label);
@@ -107,10 +112,12 @@
     const kind = $('kind').value;
     const files = includeFiles();
     shown = filterConversationsByUpdated(rows, $('from').value, $('to').value).filter((row) => {
-      if (!files && ['project', 'file'].includes(row.source)) return false;
+      if (!files && standalone(row)) return false;
+      if (!$('includeKnowledge').checked && ['file', 'folder'].includes(row.source)) return false;
       if (kind !== 'all' && kind !== row.source) return false;
       const group = row.archived == null ? 'unknown' : row.archived ? 'archived' : 'active';
-      return (scope === 'all' || scope === group) && (row.title + ' ' + (row.project?.title || '')).toLowerCase().includes(term);
+      return (scope === 'all' || scope === group) &&
+        [row.title, row.project?.title, row.environment?.title].join(' ').toLowerCase().includes(term);
     });
     pageSize = 100;
     $('rows').scrollTop = 0;
@@ -118,6 +125,8 @@
   }
 
   function setRows(result, append = false) {
+    lastResult = null;
+    $('retry').hidden = true;
     const byId = new Map(append ? rows.map((row) => [row.key, row]) : []);
     for (const row of result.rows) {
       const key = row.source + ':' + row.id;
@@ -132,6 +141,18 @@
     $('warnings').hidden = !warnings.length;
     $('history').hidden = $('actions').hidden = !rows.length;
     $('total').textContent = tn('{n} item', '{n} items', rows.length);
+    $('project').replaceChildren();
+    for (const row of rows.filter((item) => ['project', 'environment', 'folder'].includes(item.source))) {
+      const label = row.source === 'project' ? row.title : 'Codex · ' + row.title;
+      $('project').add(new Option(label, row.key));
+    }
+    const localProjects = new Set();
+    for (const row of rows) {
+      if (row.source !== 'local' || !row.environment || localProjects.has(row.environment.id)) continue;
+      localProjects.add(row.environment.id);
+      $('project').add(new Option(t('Sessions for {0}', row.environment.title), row.key));
+    }
+    $('projectActions').hidden = !includeFiles() || !$('project').length;
     $('scope').value = $('kind').value = 'all';
     $('search').value = $('from').value = $('to').value = '';
     filterRows();
@@ -156,7 +177,7 @@
     $('webTitle').textContent = source === 'all' ? t('All web data') : source === 'chatgpt' ? t('ChatGPT chats') : t('Codex cloud tasks');
     $('chooseChats').hidden = $('chooseExport').hidden = $('chatNote').hidden = source !== 'chatgpt';
     $('cloudNote').hidden = source !== 'codex' && source !== 'all';
-    $('kind').hidden = $('allNote').hidden = source !== 'all';
+    $('kind').hidden = $('allNote').hidden = $('everything').hidden = source !== 'all';
   }
 
   async function loadWeb(signal, mode) {
@@ -205,13 +226,36 @@
     });
   }
 
-  async function save(signal, items) {
+  function selectIncomplete(manifest) {
+    const { matches, unmatched } = openAIRetryRows(rows, manifest);
+    $('includeFiles').checked = $('includeKnowledge').checked = true;
+    if ($('format').value === 'pdf') $('format').value = 'markdown';
+    $('scope').value = $('kind').value = 'all';
+    $('search').value = $('from').value = $('to').value = '';
+    fileSettings();
+    filterRows();
+    for (const row of matches) selected.add(row.key);
+    renderRows();
+    status(t('Selected {0} incomplete items. {1} were absent from this history. Review the selection and use Download selected.',
+      matches.length, unmatched), !!unmatched);
+  }
+
+  async function save(signal, items, mode) {
     if (!items.length) return;
     const options = {
       format: $('format').value, includeThinking: $('thinking').checked,
-      includeMetadata: $('metadata').checked, includeTools: $('tools').checked, includeFiles: includeFiles()
+      includeMetadata: $('metadata').checked, includeTools: $('tools').checked, includeFiles: includeFiles() && mode !== 'chats',
+      includeChats: mode !== 'files', accountLayout: source === 'all' || mode === 'project',
+      zipFilename: $('zipFilename').value
     };
-    const web = items.some((item) => !item.read && (!item.cached || options.includeFiles));
+    for (const key of ['includeAttachments', 'includeInstructions', 'includeCode', 'includeSnippets',
+      'includeKnowledge', 'extractArtifacts', 'flattenArtifacts', 'frontMatter']) options[key] = $(key).checked;
+    if (mode === 'everything') {
+      Object.assign(options, { includeFiles: true, includeKnowledge: true, includeInstructions: true,
+        includeAttachments: true, extractArtifacts: true, includeCode: true, includeSnippets: true, includeMemory: true });
+      if (options.format === 'pdf') options.format = 'markdown';
+    }
+    const web = items.some((item) => !item.read && !['folder', 'environment'].includes(item.source) && (!item.cached || options.includeFiles));
     const client = web ? await createOpenAIClient(signal) : null;
     if (options.format === 'pdf') {
       const pages = $('printable');
@@ -235,7 +279,7 @@
     } else {
       const single = items.length === 1 ? await openAIFile(items[0], options, client) : null;
       if (signal.aborted) return;
-      if (single?.ext && !single.files.length) {
+      if (options.includeChats && single?.ext && !single.files.length) {
         const name = single.base + '.' + single.ext;
         downloadFile(single.content, name, single.type);
         status([t('Saved {0}', name), ...single.record.warnings].join(' '), !!single.record.warnings.length);
@@ -243,12 +287,35 @@
       }
       const result = await exportOpenAIZip(items, options, client, { signal, report, warnings, single });
       if (!result) return;
-      const { saved, missing, incomplete } = result.files;
-      const problems = missing || incomplete || result.warnings.length || result.failures.length || result.saved.some((item) => item.warnings.length);
+      lastResult = result;
+      $('retry').hidden = !openAIRetryRows(rows, result).matches.length;
+      const { missing, incomplete } = result.files;
+      const counts = result.counts;
+      const problems = missing || incomplete || counts.extractedText || result.warnings.length || result.failures.length ||
+        result.saved.some((item) => item.warnings.length);
       let message = t('Saved {0} of {1} in {2}.', result.saved.length, items.length,
         tn('{n} ZIP file', '{n} ZIP files', result.parts.length));
-      if (saved || missing) message += ' ' + t('Files saved {0}, missing {1}, incomplete {2}.', saved, missing, incomplete);
+      if (options.includeFiles) {
+        message += ' ' + t('Original files saved {0} ({1} bytes). Missing references {2}.',
+          counts.originals, counts.originalBytes.toLocaleString(), missing);
+        message += ' ' + t('Inline files {0}, reconstructed {1}, incomplete {2}, text fallbacks {3}, snippets {4}.',
+          counts.inline, counts.reconstructed, incomplete, counts.extractedText, counts.snippets);
+        if (result.skipped.length) message += ' ' + t('No matching files in {0} items.', result.skipped.length);
+      }
+      if (source === 'all' || source === 'codex') message += ' ' + t('Codex environments {0}, sessions {1}.', counts.environments, counts.codex);
+      if (problems) {
+        const errors = new Map();
+        for (const item of [...result.saved, ...result.failures]) {
+          for (const entry of item.files?.length ? item.files : [item]) {
+            if (!entry.message) continue;
+            const key = [entry.stage, entry.message].filter(Boolean).join(' · ');
+            errors.set(key, (errors.get(key) || 0) + 1);
+          }
+        }
+        for (const [key, count] of [...errors].sort((a, b) => b[1] - a[1]).slice(0, 3)) message += ' ' + count + ' × ' + key;
+      }
       if (problems) message += ' ' + t('See manifest.json for warnings and failures.');
+      if (options.includeMemory && !result.memory) message += ' ' + t('Saved memories were unavailable.');
       status(message, Boolean(problems));
     }
   }
@@ -261,11 +328,16 @@
   $('openTab').hidden = !Number.isInteger(tabId) || tabId <= 0;
   $('openTab').addEventListener('click', () => run((signal) => loadWeb(signal, 'tab')));
   $('load').addEventListener('click', () => run((signal) => loadWeb(signal, 'all')));
+  $('everything').addEventListener('click', () => run(async (signal) => {
+    await loadWeb(signal, 'all');
+    if (!signal.aborted) await save(signal, rows, 'everything');
+  }));
   $('byLink').addEventListener('click', () => run((signal) => loadWeb(signal, 'link')));
   picker('chooseChats', 'chats', readChatGPTFiles);
   picker('chooseExport', 'exportFolder', readChatGPTFiles);
   picker('chooseFolder', 'folder', indexCodexFiles);
   picker('chooseFiles', 'files', indexCodexFiles);
+  picker('chooseProject', 'projectFolder', indexCodexProject);
   $('clear').addEventListener('click', clear);
   for (const id of ['search', 'scope', 'kind', 'from', 'to']) $(id).addEventListener('input', filterRows);
   let filesShown = includeFiles();
@@ -273,13 +345,19 @@
     const files = includeFiles();
     $('includeFiles').disabled = $('format').value === 'pdf';
     $('fileHint').hidden = !files;
+    $('onlyFiles').hidden = !files;
+    $('onlyChats').hidden = !files;
+    $('projectActions').hidden = !files || !$('project').length;
+    $('zipLabel').hidden = $('format').value === 'pdf';
+    $('frontMatterLabel').hidden = $('format').value !== 'markdown';
     $('transcriptHint').hidden = files;
-    for (const kind of ['project', 'file']) $('kind').querySelector('[value="' + kind + '"]').disabled = !files;
-    if (!files && ['project', 'file'].includes($('kind').value)) $('kind').value = 'all';
-    if (files !== filesShown && source === 'all' && rows.length) filterRows();
+    for (const kind of ['project', 'file', 'environment']) $('kind').querySelector('[value="' + kind + '"]').disabled = !files;
+    if (!files && ['project', 'file', 'environment'].includes($('kind').value)) $('kind').value = 'all';
+    if (files !== filesShown && rows.some(standalone)) filterRows();
     filesShown = files;
   }
   for (const id of ['includeFiles', 'format']) $(id).addEventListener('change', fileSettings);
+  $('includeKnowledge').addEventListener('change', filterRows);
   fileSettings();
   $('more').addEventListener('click', () => { pageSize += 100; renderRows(); });
   $('all').addEventListener('change', () => {
@@ -289,6 +367,23 @@
   });
   $('save').addEventListener('click', () => run((signal) => save(signal, shown.filter((row) => selected.has(row.key)))));
   $('saveAll').addEventListener('click', () => run((signal) => save(signal, shown)));
+  $('onlyFiles').addEventListener('click', () => run((signal) => save(signal, shown, 'files')));
+  $('onlyChats').addEventListener('click', () => run((signal) => save(signal, shown.filter((row) => !standalone(row)), 'chats')));
+  $('saveProject').addEventListener('click', () => run((signal) => {
+    const project = rows.find((row) => row.key === $('project').value);
+    const items = rows.filter((row) => row === project ||
+      (project.source === 'project' && row.project?.id === project.id) ||
+      (project.source === 'environment' && row.environment?.id === project.id) ||
+      (project.source === 'local' && row.environment?.id === project.environment.id));
+    return save(signal, items, 'project');
+  }));
+  $('loadManifest').addEventListener('click', () => $('manifest').click());
+  $('manifest').addEventListener('change', () => {
+    const file = $('manifest').files[0];
+    $('manifest').value = '';
+    if (file) run(async () => selectIncomplete(JSON.parse(await file.text())));
+  });
+  $('retry').addEventListener('click', () => selectIncomplete(lastResult));
   $('stop').addEventListener('click', () => job?.abort());
   window.addEventListener('afterprint', () => $('printable').replaceChildren());
 })();
