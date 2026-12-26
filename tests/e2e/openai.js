@@ -54,6 +54,7 @@ module.exports = async function testOpenAI({ context, panel, watch, check, readD
       return reply(data);
     }
     if (url.pathname === '/backend-api/wham/tasks/list') {
+      if (Number(url.searchParams.get('limit')) > 19) return route.fulfill({ status: 400, headers, json: {} });
       return reply({ items: url.searchParams.get('task_filter') === 'current' ? [task().task] : [], cursor: null });
     }
     if (url.pathname === '/backend-api/wham/tasks/task_a') return reply(task());
@@ -159,6 +160,10 @@ module.exports = async function testOpenAI({ context, panel, watch, check, readD
   await page.check('#includeFiles');
   await page.click('#load');
   await page.waitForSelector('#rows li:nth-child(6)');
+  const taskLists = calls.filter(({ url }) => url.pathname === '/backend-api/wham/tasks/list');
+  check('Codex cloud and All web data use smaller pages for both Codex lists',
+    taskLists.length === 4 && taskLists.every(({ url }) => url.searchParams.get('limit') === '19') &&
+    taskLists.map(({ url }) => url.searchParams.get('task_filter')).join() === 'current,archived,current,archived');
   await page.selectOption('#kind', 'file');
   check('the type filter includes a standalone Library file', (await page.locator('#rows li').count()) === 1 &&
     (await page.textContent('#rows')).includes('Book.xlsx'));
