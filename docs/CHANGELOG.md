@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **All web data** combines ChatGPT history, project chats, project instructions and files, Codex cloud tasks, Library files and generated images in one download. Project chats also appear under **ChatGPT**.
+- ChatGPT exports include available uploads, generated files, Canvas documents and code by default. Offline imports can recover referenced files from a data ZIP or its extracted folder. ZIP manifests record unavailable files and incomplete edits.
+- Codex cloud requests earlier turns when task details only show the current exchange. JSON retains available alternate attempts. Codex exports can include embedded images and optional diff files.
 - Added a dedicated ChatGPT and Codex export tab with optional read-only access to chatgpt.com, active and archived history, local ChatGPT data exports and Codex rollout files.
 - Added transcript selection, Markdown, text, JSON and printable PDF output, optional thinking summaries and tool activity, and ZIP manifests for multiple downloads.
 

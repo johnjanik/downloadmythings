@@ -1,0 +1,247 @@
+// Discover files without fetching them. Only explicit file fields and
+// user-facing artifacts are eligible, never arbitrary links or raw tool logs.
+if (typeof module !== 'undefined' && module.exports) {
+  Object.assign(globalThis, require('./utils.js'));
+  globalThis.openAITranscripts = require('./openai-transcripts.js');
+}
+
+var openAIAssets = (function () {
+  const text = (value) => typeof value === 'string' ? value : '';
+  const array = (value) => Array.isArray(value) ? value : [];
+
+  function documentName(title, type) {
+    const name = text(title).trim() || 'Canvas';
+    const language = text(type).replace(/^code\//, '').toLowerCase();
+    const ext = { js: '.js', ts: '.ts', py: '.py', react: '.jsx' }[language] || getFileExtension(language);
+    const suffix = language && !['document', 'email', 'standard'].includes(language) && typeof ext === 'string' ? ext : '.md';
+    return /\.[\w]{1,10}$/.test(name) ? name : name + suffix;
+  }
+
+  function writingBlocks(message, body, add) {
+    const blocks = new Map(Object.entries(message.metadata?.writing_blocks || {}));
+    // Metadata holds edits made in the panel after the reply was written.
+    const inline = /<WritingBlock\b([^>]*)>([\s\S]*?)<\/WritingBlock>|:::writing\s*\{([^}]*)\}\s*\n([\s\S]*?)\n:::/g;
+    for (const match of body.matchAll(inline)) {
+      const attrs = match[1] || match[3] || '';
+      const attr = (key) => new RegExp('\\b' + key + '=["\']([^"\']*)["\']').exec(attrs)?.[1];
+      const id = attr('id') || 'inline-' + match.index;
+      const block = blocks.get(id);
+      blocks.set(id, {
+        title: attr('title') || attr('subject'), variant: attr('variant'), ...block,
+        content: typeof block?.content === 'string' ? block.content : match[2] ?? match[4]
+      });
+    }
+    for (const block of blocks.values()) {
+      if (typeof block?.content !== 'string') continue;
+      const heading = /^#\s+(.+)$/m.exec(block.content)?.[1];
+      add({ kind: 'canvas', name: documentName(block.title || block.subject || heading, block.language || block.variant),
+        content: block.content });
+    }
+    for (const ref of array(message.metadata?.content_references)) {
+      const widget = ref?.data;
+      if (widget?.widget_type === 'writing_block' && typeof widget.content === 'string') {
+        add({ kind: 'canvas', name: documentName(widget.subject || ref.title), content: widget.content });
+      }
+    }
+  }
+
+  // Legacy canmore updates use patterns supplied by the conversation.
+  // Apply whole rewrites and literal edits only. Never execute a chat regex.
+  function edit(previous, operation) {
+    const { meta, input, create } = operation;
+    const doc = {
+      title: meta.title || input?.name || previous?.title, type: meta.textdoc_type || input?.type || previous?.type,
+      version: meta.version, content: previous?.content, fidelity: 'reconstructed'
+    };
+    if (create && typeof input?.content === 'string') return { ...doc, content: input.content };
+    let body = previous?.fidelity === 'incomplete' ? undefined : previous?.content;
+    if (meta.from_version != null && meta.from_version !== previous?.version) body = undefined;
+    const updates = array(input?.updates);
+    if (!updates.length) body = undefined;
+    for (const change of updates) {
+      const pattern = text(change?.pattern);
+      if (!pattern || typeof change.replacement !== 'string') { body = undefined; break; }
+      if (['.*', '(?s).*', '^.*$', '(?s)^.*$', '[\\s\\S]*', '^[\\s\\S]*$'].includes(pattern)) {
+        body = change.replacement;
+      } else if (body !== undefined && !/[.*+?^$(){}|[\]\\]/.test(pattern) && body.includes(pattern)) {
+        // Bound growth even on a malicious offline export.
+        let count = 1;
+        if (change.multiple) {
+          let at = body.indexOf(pattern);
+          while ((at = body.indexOf(pattern, at + pattern.length)) !== -1) count++;
+        }
+        if (body.length + count * (change.replacement.length - pattern.length) > 16 * 1024 * 1024) {
+          body = undefined;
+          break;
+        }
+        body = change.multiple ? body.replaceAll(pattern, () => change.replacement) : body.replace(pattern, () => change.replacement);
+      } else body = undefined;
+    }
+    if (body === undefined) doc.fidelity = 'incomplete';
+    else doc.content = body;
+    return doc;
+  }
+
+  function canvases(nodes, add) {
+    const replies = new Map();
+    for (const node of nodes.values()) {
+      const message = node?.message;
+      if (message?.author?.role === 'tool' && message.metadata?.canvas) replies.set(node.parent, message.metadata.canvas);
+    }
+    const operations = new Map();
+    for (const [id, node] of nodes) {
+      const message = node?.message;
+      if (openAITranscripts.hidden(message) || message.author?.role !== 'assistant' ||
+          !['canmore.create_textdoc', 'canmore.update_textdoc'].includes(message.recipient)) continue;
+      const meta = replies.get(id) || message.metadata?.canvas || {};
+      if (meta.is_failure) continue;
+      let input;
+      try { input = JSON.parse(openAITranscripts.parts(message.content)); } catch (error) { /* incomplete */ }
+      operations.set(id, { meta, input, key: meta.textdoc_id || input?.textdoc_id,
+        create: message.recipient === 'canmore.create_textdoc' });
+    }
+
+    // Derive each version from its own ancestors. Edits on a sibling
+    // branch must not overwrite it. Keep each final, distinct version.
+    for (const [id, operation] of operations) {
+      if (operation.create) continue;
+      const visited = new Set([id]);
+      for (let parent = nodes.get(id).parent; parent && !visited.has(parent); parent = nodes.get(parent)?.parent) {
+        visited.add(parent);
+        const earlier = operations.get(parent);
+        if (earlier && (!operation.key || !earlier.key || earlier.key === operation.key)) {
+          operation.previous = earlier;
+          earlier.superseded = true;
+          break;
+        }
+      }
+    }
+    for (const operation of operations.values()) {
+      if (operation.superseded) continue;
+      const chain = [];
+      const visited = new Set();
+      for (let step = operation; step && !visited.has(step); step = step.previous) {
+        visited.add(step);
+        chain.push(step);
+      }
+      const doc = chain.reverse().reduce(edit, null);
+      add({ kind: 'canvas', name: documentName(doc.title, doc.type), content: doc.content, fidelity: doc.fidelity });
+    }
+  }
+
+  function snippets(body, add) {
+    const code = /^(?:\x60{3}|~~~)([\w+#.-]+)[^\n]*\n([\s\S]*?)\n(?:\x60{3}|~~~)\s*$|<CodeBlock\s+language=["']([^"']+)["']>([\s\S]*?)<\/CodeBlock>/gm;
+    for (const match of body.matchAll(code)) {
+      add({ kind: 'code', name: documentName('Code', match[1] || match[3]), content: match[2] ?? match[4] });
+    }
+  }
+
+  // The CLI can embed user images and image generation results in a
+  // rollout. Keep only those bytes. Never resolve file paths or URLs.
+  function embeddedImages(item, files) {
+    const role = item.role || item.author?.role;
+    if (openAITranscripts.hidden(item) || ['system', 'developer'].includes(role)) return;
+    if (item.type === 'image_generation_call' && text(item.result)) {
+      const ext = /^\/9j\//.test(item.result) ? 'jpg' : /^UklGR/.test(item.result) ? 'webp' : 'png';
+      files.push({ kind: 'generated', name: 'Image.' + ext, encoded: item.result });
+    }
+    if (item.type !== 'message' || !['user', 'assistant'].includes(role)) return;
+    for (const part of array(item.content)) {
+      if (part?.type !== 'input_image') continue;
+      const image = /^data:image\/(png|jpeg|gif|webp);base64,(.+)$/i.exec(text(part.image_url));
+      if (image) files.push({ kind: 'upload', name: 'Image.' + image[1], encoded: image[2] });
+    }
+  }
+
+  function collect(row, data) {
+    const files = [];
+    const seen = new Set();
+    function add(file) {
+      const key = file.id || (file.sandboxPath && file.messageId + ':' + file.sandboxPath);
+      if (key && seen.has(key)) return;
+      if (key) seen.add(key);
+      files.push(file);
+    }
+
+    function stored(file, kind, context) {
+      if (!file) return;
+      const pointer = /^(?:sediment|file-service):\/\/([\w-]+)$/.exec(text(file.asset_pointer));
+      const libraryId = text(file.library_file_id);
+      const id = text(file.file_id) || pointer?.[1] || text(file.id) || libraryId;
+      const name = text(file.name) || text(file.file_name) || text(file.filename);
+      if (id || name || file.asset_pointer) add({ kind, id, name, libraryId, mime: file.mime_type, ...context });
+    }
+
+    function attachments(item, role, context) {
+      const kind = role === 'user' ? 'upload' : 'generated';
+      for (const file of [...array(item.metadata?.attachments), ...array(item.attachments), ...array(item.files)]) {
+        stored(file, kind, context);
+      }
+      for (const file of array(item.metadata?.generated_files)) stored(file, 'generated', context);
+      for (const file of array(item.metadata?.content_references)) {
+        if (file?.type === 'file' && file.file_id) stored(file, kind, context);
+      }
+      const parts = array(item.content?.parts || item.content);
+      for (const part of [...parts, item.content]) {
+        if (part?.asset_pointer || part?.file_id) stored(part, kind, context);
+        if (part?.audio_asset_pointer?.asset_pointer) stored(part.audio_asset_pointer, kind, context);
+      }
+    }
+
+    if (row.source === 'project') {
+      const info = data.gizmo || data;
+      if (text(info.instructions)) add({ kind: 'instructions', name: 'instructions.md', content: info.instructions });
+      for (const file of array(data.files || info.files)) stored(file, 'project', { projectId: row.id });
+    } else if (row.source === 'file') {
+      add({ kind: row.image ? 'image' : 'library', name: row.image ? '' : row.title,
+        id: row.id, libraryId: row.libraryId, conversationId: row.conversationId });
+    } else if (row.source === 'chatgpt') {
+      const nodes = new Map(Object.entries(data?.mapping || {}));
+      for (const [id, node] of nodes) {
+        const message = node?.message;
+        const role = message?.author?.role;
+        if (openAITranscripts.hidden(message) || !['user', 'assistant', 'tool'].includes(role)) continue;
+        attachments(message, role, { conversationId: row.id });
+        if (role !== 'assistant' || (message.recipient && message.recipient !== 'all') ||
+            !['text', 'multimodal_text'].includes(message.content?.content_type)) continue;
+        const body = openAITranscripts.parts(message.content);
+        writingBlocks(message, body, add);
+        snippets(body, add);
+        const links = /sandbox:(\/mnt\/data\/(?:[^()\n<>]|\([^()\n]*\))+?)(?=\)|>|["'\n]|$)/g;
+        for (const match of body.matchAll(links)) {
+          let path = match[1].trim();
+          try { path = decodeURIComponent(path); } catch (error) { /* keep literal percent signs */ }
+          add({ kind: 'sandbox', name: path.split('/').pop(), conversationId: row.id,
+            messageId: message.id || id, sandboxPath: path });
+        }
+      }
+      canvases(nodes, add);
+    } else if (row.source === 'codex') {
+      for (const turn of openAITranscripts.cloudTurns(data, true, [])) {
+        for (const item of [...array(turn.input_items), ...array(turn.output_items)]) {
+          if (openAITranscripts.hidden(item) || ['developer', 'system'].includes(item.role || item.author?.role)) continue;
+          embeddedImages(item, files);
+          if (!item.type || item.type === 'message') attachments(item, item.role, {});
+          if (['file', 'input_file', 'output_file'].includes(item.type)) stored(item, 'generated', {});
+        }
+      }
+    }
+    return files;
+  }
+
+  // Use only normalized Codex messages here, respecting the tool output
+  // setting. No commands are run or paths read from a local session.
+  function codexFiles(record, files) {
+    for (const message of record.messages) {
+      if (message.role === 'diff') files.push({ kind: 'diff', name: 'Changes.diff', content: message.text });
+      if (message.role === 'assistant') snippets(message.text, (file) => files.push(file));
+      if (message.role === 'tool' && message.text.startsWith('apply_patch\n*** Begin Patch')) {
+        files.push({ kind: 'diff', name: 'Changes.patch', content: message.text.slice('apply_patch\n'.length) });
+      }
+    }
+  }
+
+  return { collect, codexFiles, embeddedImages };
+})();
+
+if (typeof module !== 'undefined' && module.exports) module.exports = openAIAssets;

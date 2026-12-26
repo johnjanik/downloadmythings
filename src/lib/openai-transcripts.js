@@ -143,14 +143,47 @@ var openAITranscripts = (function () {
     }
   }
 
-  function cloud(data, record, options) {
+  // Follow parent links, independent of the order of the mapping. JSON
+  // retains alternate attempts. Other formats follow the current attempt.
+  function cloudTurns(data, all, warnings) {
+    const mapping = new Map(Object.entries(data.turn_mapping || {}));
+    if (mapping.size) {
+      const result = new Map();
+      const current = data.current_turn_id;
+      if (!mapping.has(current)) warnings.push(t('No current Codex turn was marked. Included all available turns.'));
+      const ids = all || !mapping.has(current) ? mapping.keys() : [current];
+      for (const id of ids) {
+        const path = [];
+        const visited = new Set();
+        let cursor = id;
+        while (cursor && !result.has(cursor)) {
+          if (visited.has(cursor)) throw new Error(t('Cycle in Codex turn history.'));
+          visited.add(cursor);
+          const node = mapping.get(cursor);
+          if (!node?.turn) {
+            warnings.push(t('Missing Codex turn. History may be incomplete.'));
+            break;
+          }
+          path.push({ ...node.turn, id: cursor, parent: node.parent ?? null });
+          cursor = node.parent;
+        }
+        for (const turn of path.reverse()) result.set(turn.id, turn);
+      }
+      if (result.size) return [...result.values()];
+    }
     // Some task detail responses only expose the current pair of turns.
     // Do not present that as the full history of a multi-turn task.
-    let turns = array(data.turns || data.task?.turns);
+    let turns = array(data.turns).length ? data.turns : array(data.task?.turns);
     if (!turns.length) {
       turns = [data.current_user_turn, data.current_assistant_turn, data.current_diff_task_turn].filter(Boolean);
-      if (turns.length) record.warnings.push(t('Only the current Codex turns were available.'));
+      if (turns.length) warnings.push([t('Only the current Codex turns were available.'), data.historyWarning].filter(Boolean).join(' '));
     }
+    return turns;
+  }
+
+  function cloud(data, record, options) {
+    const turns = cloudTurns(data, options.format === 'json', record.warnings);
+    if (data.turn_mapping) record.current_turn_id = data.current_turn_id ?? null;
     const seen = new Set();
     for (const turn of turns) {
       if (!turn || (turn.id && seen.has(turn.id))) continue;
@@ -158,6 +191,10 @@ var openAITranscripts = (function () {
       const add = (item, role) => {
         const message = codexItem(item, role, options);
         if (!message?.text) return;
+        if (data.turn_mapping) {
+          message.turn_id = turn.id;
+          message.parent_turn_id = turn.parent;
+        }
         if (options.includeMetadata) message.timestamp = date(item.created_at ?? turn.created_at);
         record.messages.push(message);
       };
@@ -173,7 +210,7 @@ var openAITranscripts = (function () {
     }
   }
 
-  function local(raw, record, options) {
+  function local(raw, record, options, onItem) {
     // The same visible message can be recorded as both an event and a
     // response_item. Pair those copies without deleting repeated prompts.
     const unpaired = new Map();
@@ -193,11 +230,15 @@ var openAITranscripts = (function () {
         if (options.includeMetadata && item.model) record.model = text(item.model);
       }
       let message;
-      if (row.type === 'response_item') message = codexItem(item, '', options);
+      if (row.type === 'response_item') {
+        message = codexItem(item, '', options);
+        if (onItem && (message || item.type === 'image_generation_call')) onItem(item);
+      }
       if (row.type === 'event_msg' && !hidden(item)) {
         if (item.type === 'user_message') message = { role: 'user', text: text(item.message) };
         if (item.type === 'agent_message') message = { role: 'assistant', text: text(item.message) };
         if (item.type === 'agent_reasoning') message = codexItem(item, 'assistant', options);
+        if (options.includeTools && item.type === 'turn_diff') message = { role: 'diff', text: text(item.unified_diff) };
       }
       if (!message?.text) continue;
       if (message.role !== 'tool') {
@@ -213,7 +254,7 @@ var openAITranscripts = (function () {
     if (invalid) record.warnings.push(t('Skipped {0} malformed JSONL lines.', invalid));
   }
 
-  function normalize(row, data, options) {
+  function normalize(row, data, options, { files, onLocalItem } = {}) {
     const info = data?.task || data;
     const record = {
       source: row.source, id: row.id,
@@ -231,8 +272,11 @@ var openAITranscripts = (function () {
     }
     if (row.source === 'chatgpt') chat(data, record, options);
     else if (row.source === 'codex') cloud(data, record, options);
-    else if (row.source === 'local') local(data, record, options);
-    if (!record.messages.length) throw new Error(t('No readable messages with these export settings.'));
+    else if (row.source === 'local') local(data, record, options, onLocalItem);
+    if (!record.messages.length) {
+      if (!files?.length) throw new Error(t('No readable messages with these export settings.'));
+      record.warnings.push(t('No readable messages with these export settings.'));
+    }
     return record;
   }
 
@@ -267,7 +311,7 @@ var openAITranscripts = (function () {
     return { content: blocks.join('\n\n') + '\n', ext: md ? 'md' : 'txt', type: md ? 'text/markdown' : 'text/plain' };
   }
 
-  return { date, normalize, render };
+  return { date, normalize, render, hidden, parts, cloudTurns };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = openAITranscripts;

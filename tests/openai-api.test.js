@@ -46,7 +46,8 @@ describe('ChatGPT and Codex web access', () => {
   });
 
   it('uses actual ChatGPT page lengths, includes archives and deduplicates overlapping results', async () => {
-    const calls = mock(({ searchParams: q }) => {
+    const calls = mock(({ pathname, searchParams: q }) => {
+      if (pathname.endsWith('/sidebar')) return json({ items: [], cursor: null });
       if (q.get('is_archived') === 'true') return json({ total: 2, items: [{ id: '2' }, { id: '3', title: 'Old' }] });
       return json({ total: 2, items: [{ id: q.get('offset') === '0' ? '1' : '2' }] });
     });
@@ -54,7 +55,7 @@ describe('ChatGPT and Codex web access', () => {
     const { rows, warnings } = await client.list('chatgpt');
     expect(rows.map((row) => [row.id, row.archived])).toEqual([['1', false], ['2', false], ['3', true]]);
     expect(warnings).toEqual([]);
-    expect(calls.slice(1).map(({ url }) => url.searchParams.get('offset'))).toEqual(['0', '1', '0']);
+    expect(calls.slice(1).map(({ url }) => url.searchParams.get('offset'))).toEqual(['0', '1', '0', null]);
   });
 
   it('uses Codex task filters and opaque cursors, and stops repeated cursors', async () => {
@@ -96,7 +97,7 @@ describe('ChatGPT and Codex web access', () => {
 
   it('carries on after a rate limit once the site answers again, waiting as long as it asked', async () => {
     let busy = 2;
-    const calls = mock(() => (busy-- > 0
+    const calls = mock(({ pathname }) => pathname.endsWith('/sidebar') ? json({ items: [] }) : (busy-- > 0
       ? new Response('{}', { status: 429, headers: { 'retry-after': '0.001' } })
       : json({ items: [{ id: 'chat-1', title: 'One' }], total: 1 })));
     const client = await createOpenAIClient(new AbortController().signal);
@@ -127,5 +128,137 @@ describe('ChatGPT and Codex web access', () => {
     controller.abort();
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
     expect(calls).toHaveLength(2);
+  });
+});
+
+describe('complete web exports', () => {
+  it('keeps valid items after malformed entries and skips external Library folders', async () => {
+    const calls = mock(({ pathname, searchParams }) => {
+      if (pathname.endsWith('/nodes')) return json({ items: [
+        { id: 'provider:folder', provider: 'external', kind: 'directory' },
+        { id: 'libfile_123', kind: 'file', name: 'Notes.txt' }
+      ] });
+      if (searchParams.get('is_archived') === 'false') return json({ items: [null, { id: '../invalid' }, { id: 'good' }] });
+      return json({ items: [] });
+    });
+    const client = await createOpenAIClient(new AbortController().signal);
+    const { rows, warnings } = await client.list('all');
+    expect(rows.map((row) => row.id)).toEqual(['good', 'libfile_123']);
+    expect(warnings).toEqual(['Skipped 2 unrecognized web items.']);
+    expect(calls.some(({ url }) => url.searchParams.has('parent_directory_id'))).toBe(false);
+  });
+
+  it('combines projects, histories, nested Library files and images across independent cursors', async () => {
+    const calls = mock(({ pathname, searchParams: q }) => {
+      const empty = { items: [], cursor: null };
+      switch (pathname.slice('/backend-api/'.length)) {
+        case 'conversations': return json(q.get('is_archived') === 'true' ? { items: [{ id: 'shared' }] } : empty);
+        case 'wham/tasks/list': return json(q.get('task_filter') === 'current' ? { items: [{ id: 'shared' }] } : empty);
+        case 'gizmos/snorlax/sidebar':
+          return json(q.has('cursor') ? empty : { items: [
+            { gizmo: { gizmo: { id: 'g-p-alpha', display: { name: 'Project A' } } } },
+            { gizmo: { gizmo: { id: 'g-p-beta' } } }
+          ], cursor: 2 });
+        case 'gizmos/g-p-alpha/conversations':
+          return json(q.get('cursor') === '0'
+            ? { items: [{ id: 'shared' }], cursor: 'more+/=' }
+            : { items: [{ id: 'project-only' }], cursor: null });
+        case 'gizmos/g-p-beta/conversations': return json({ private: 'never copy' }, 403);
+        case 'files/library/nodes':
+          return json(q.has('parent_directory_id')
+            ? { items: [{ id: 'item', file_id: 'file-abc', name: 'Sheet.xlsx', kind: 'file' },
+              { id: 'folder', kind: 'directory' }], cursor: null }
+            : { items: [{ id: 'folder', kind: 'directory', name: 'Budget' }], cursor: null });
+        case 'my/recent/image_gen': return json(q.has('after')
+          ? { items: [{ id: 'img', url: '/backend-api/estuary/content?id=file_pic&sig=secret' }], cursor: null }
+          : { items: [{ id: 'file-abc' }], cursor: 'next' });
+        default: throw new Error('Unexpected request');
+      }
+    });
+    const client = await createOpenAIClient(new AbortController().signal);
+    const { rows, warnings } = await client.list('all');
+    expect(rows.map((row) => row.source + ':' + row.id)).toEqual([
+      'chatgpt:shared', 'codex:shared', 'project:g-p-alpha', 'project:g-p-beta',
+      'chatgpt:project-only', 'file:file-abc', 'file:file_pic'
+    ]);
+    expect(rows[0]).toMatchObject({ archived: true, project: { title: 'Project A' } });
+    expect(rows[5].folders[0].title).toBe('Budget');
+    expect(calls.some(({ url }) => url.searchParams.get('cursor') === 'more+/=')).toBe(true);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(/g-p-beta.*403/);
+    expect(JSON.stringify({ rows, warnings })).not.toMatch(/secret|never copy/);
+  });
+
+  it('follows task summaries to the full turn tree and keeps current turns on failure', async () => {
+    const calls = mock(({ pathname }) => {
+      if (pathname.endsWith('one/turns')) return json({ current_turn_id: 'a', turn_mapping: { a: { turn: { id: 'a' } } } });
+      if (pathname.endsWith('/turns')) return json({ private: 'secret' }, 403);
+      return json({ task: { title: 'Task' }, current_assistant_turn: { id: 'a' } });
+    });
+    const client = await createOpenAIClient(new AbortController().signal);
+    expect(await client.detail({ source: 'codex', id: 'one' })).toMatchObject({
+      current_turn_id: 'a', turn_mapping: { a: { turn: { id: 'a' } } }, task: { title: 'Task' }
+    });
+    const partial = await client.detail({ source: 'codex', id: 'two' });
+    expect(partial.current_assistant_turn.id).toBe('a');
+    expect(partial.historyWarning).toContain('403');
+    expect(partial.historyWarning).not.toContain('secret');
+    expect(calls[4].url.pathname).toBe('/backend-api/wham/tasks/two/turns');
+  });
+
+  it('resolves file and sandbox IDs as signed-in reads, fetches exact bytes without credentials', async () => {
+    const calls = mock(({ pathname }) => pathname.endsWith('/estuary/content')
+      ? new Response(new Uint8Array([0, 255, 17]), { headers: { 'Content-Type': 'image/png' } })
+      : json({ file_name: 'image.png', download_url: 'https://chatgpt.com/backend-api/estuary/content?id=file-1&sig=a%2Bb' }));
+    const client = await createOpenAIClient(new AbortController().signal);
+    const result = await client.download({ id: 'file-1', conversationId: 'chat' });
+    expect([...result.content]).toEqual([0, 255, 17]);
+    expect(result.mime).toBe('image/png');
+    expect(JSON.stringify(result)).not.toContain('sig');
+    expect(calls[1].url.pathname).toBe('/backend-api/files/download/file-1');
+    expect(calls[1].url.searchParams.get('conversation_id')).toBe('chat');
+    expect(calls[1].init.headers.Authorization).toBe('Bearer fake-token');
+    expect(calls[2].url.search).toBe('?id=file-1&sig=a%2Bb');
+    expect(calls[2].init).toMatchObject({ credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' });
+    expect(calls[2].init.headers).toEqual({});
+    await client.download({ messageId: 'reply-2', conversationId: 'chat', sandboxPath: '/mnt/data/a & b.pdf' });
+    expect(calls[3].url.pathname).toBe('/backend-api/conversation/chat/interpreter/download');
+    expect(Object.fromEntries(calls[3].url.searchParams)).toEqual({ message_id: 'reply-2', sandbox_path: '/mnt/data/a & b.pdf' });
+  });
+
+  it('rejects malformed IDs, paths, unrelated APIs and untrusted signed addresses before requesting them', async () => {
+    let url;
+    const calls = mock(() => json({ download_url: url, error_message: 'secret' }));
+    const client = await createOpenAIClient(new AbortController().signal);
+    for (const path of ['/etc/hosts', '/mnt/data/../../other', '/mnt/data/..\\evil', '/mnt/data/a\nb']) {
+      await expect(client.download({ conversationId: 'a', messageId: 'b', sandboxPath: path })).rejects.toThrow('Invalid');
+    }
+    await expect(client.download({ id: '../bad' })).rejects.toThrow('invalid');
+    expect(calls.length).toBe(1);
+    for (url of ['https://secret@chatgpt.com/backend-api/estuary/content', '//evil.test/backend-api/estuary/content',
+      'http://chatgpt.com/backend-api/estuary/content', '/api/auth/session', '/backend-api/conversation/other', null]) {
+      await expect(client.download({ id: 'file_1' })).rejects.toThrow(/Unsupported|unavailable/);
+    }
+    expect(calls.slice(1).every(({ url }) => url.pathname === '/backend-api/files/download/file_1')).toBe(true);
+  });
+
+  it('uses the Library content endpoint for a native file that only has a Library ID', async () => {
+    const calls = mock(({ pathname }) => pathname.endsWith('/content_url')
+      ? json({ content_url: '/backend-api/estuary/content?id=abc' }) : new Response('hello'));
+    const client = await createOpenAIClient(new AbortController().signal);
+    const file = await client.download({ libraryId: 'libfile_1', id: 'libfile_1' });
+    expect(new TextDecoder().decode(file.content)).toBe('hello');
+    expect(calls[1].url.pathname).toBe('/backend-api/files/library/files/libfile_1/content_url');
+    expect(calls[2].init.headers).toEqual({});
+  });
+
+  it('makes no further requests after sign-out on an optional list or file request', async () => {
+    const calls = mock(({ pathname }) => pathname.endsWith('/conversations') ? json({ items: [{ id: 'chat1' }] }) : json({}, 401));
+    const client = await createOpenAIClient(new AbortController().signal);
+    const { rows, warnings } = await client.list('all');
+    expect(rows.length).toBe(1);
+    expect(warnings.join(' ')).toMatch(/401.*not requested/);
+    await expect(client.download({ id: 'file_1' })).rejects.toMatchObject({ status: 401 });
+    expect(calls).toHaveLength(4);
   });
 });

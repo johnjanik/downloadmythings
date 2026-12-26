@@ -39,7 +39,10 @@ details[open] summary { margin-bottom: 10px; }
 #rows span { min-width: min(160px, 80%); overflow-wrap: anywhere; }
 small, #count { color: var(--text-secondary); }
 #actions { padding-top: 12px; border-top: 1px solid var(--border-light); }
-#feedback { position: sticky; bottom: 10px; box-shadow: 0 4px 18px var(--shadow-sm); max-height: 35vh; overflow-y: auto; }
+#feedback { box-shadow: 0 4px 18px var(--shadow-sm); max-height: 35vh; overflow-y: auto; }
+/* Keep Stop reachable during a job without covering the download buttons afterwards. */
+#controls:disabled + #feedback { position: sticky; bottom: 10px; }
+#controls:disabled + #feedback #warnings { display: none; }
 #feedback:has(#warnings[hidden]):has(#job[hidden]):has(#status:empty), #status:empty, #printable, [hidden] { display: none; }
 #warnings, #status.error { color: var(--error-text); }
 @media (max-width: 540px) {

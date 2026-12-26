@@ -13,7 +13,9 @@ When you use it, the extension reads from your signed-in claude.ai session, in y
 
 The **ChatGPT & Codex** tab reads web history only when requested. It asks for optional access to `https://chatgpt.com/*` and uses the browser's signed-in session. It reads a session token and, when available, the workspace ID in memory for requests to that site. They are never saved in extension storage or included in downloads. Lists and details can include titles, dates, IDs, messages, models, summaries, tool output and code changes. **Use open tab** checks the address of the original tab.
 
-File imports read the ChatGPT data export ZIP or JSON files, or the Codex session files you select. Folder selection gives the browser a file list. The exporter reads only `rollout-*.jsonl` files in a selected folder. It does not upload files. Select only your session folders. Tool logs can contain sensitive data, including secrets. Review exports before sharing them.
+**All web data** also lists ChatGPT projects, native Library folders and files, and generated images. A download can include project instructions, uploads, generated files, Canvas documents, code and media from multiple branches. File metadata requests use your session. The extension fetches signed file content from the chatgpt.com file endpoint without sending cookies or the session token. It rejects redirects and outside hosts. It does not store the signed download addresses it receives or follow arbitrary links in messages.
+
+File imports stay offline. When you choose a ChatGPT ZIP or extracted folder, the exporter loads the conversation JSON files and can read attachments matched by file ID. Selecting only the JSON files leaves those attachments unavailable. In a local Codex session folder the exporter reads only `rollout-*.jsonl` files, including embedded images. It never opens paths mentioned in a log. Tool logs can contain sensitive data, including secrets. Review exports before sharing them.
 
 ## What it can change
 
@@ -45,7 +47,7 @@ Removing the extension removes all of it. Files already saved to your disk are y
 | Permission | Why |
 | --- | --- |
 | Access to `claude.ai` | To read your own data from your signed-in session, and to move or delete chats when you ask |
-| Optional access to `chatgpt.com` | To read web history when requested. Local files need no site permission |
+| Optional access to `chatgpt.com` | To read the web history, projects and files you request. Local files need no site permission |
 | `storage` | Settings and the items listed above |
 | `tabs` | To see which conversation or project is open in the current tab, and to open the extension's own pages |
 | `scripting` (Chrome) | To add the download button to claude.ai pages that were open before the extension was installed or updated |

@@ -8,11 +8,14 @@ DownloadMyThings is an independent project. It is not affiliated with or endorse
 
 Open **ChatGPT & Codex** at the top of the panel. This opens a separate tab and works without a Claude account.
 
-- **ChatGPT** and **Codex cloud** can list active and archived history from your signed-in chatgpt.com workspace. You can also load one chat or task by link, or use the tab where you opened the panel.
-- **Open ChatGPT files** reads a data export ZIP or conversation JSON files offline.
+- For a workspace backup, choose **All web data → Load history → Download all matches**. This combines active and archived ChatGPT chats, project chats, project instructions and files, Codex cloud tasks, Library files and generated images.
+- **ChatGPT** and **Codex cloud** let you export one source. You can also load one chat or task by link, or use the tab where you opened the panel.
+- **Open ChatGPT files** reads a data export ZIP or conversation JSON files offline. **Open export folder** reads an extracted export.
 - **Local Codex** reads session JSONL files from the CLI, IDE or desktop app. Add the `sessions` and `archived_sessions` folders separately.
 
-Search by title, filter by date or archive status, and download one, several or all matching transcripts as Markdown, plain text, JSON or a printable PDF. Thinking summaries and tool output are optional. [The export guide](docs/OPENAI.md) covers file locations, permissions, and what each source returns.
+Files are included by default with Markdown, plain text and JSON. The ZIP can contain uploads, generated files, images, Canvas documents and code. Enable tool output to include available Codex diffs. Choose JSON to keep alternate visible branches. PDF prints transcripts only.
+
+Check the list warnings and the ZIP’s `manifest.json` for missing files, incomplete edits and failed items. [The export guide](docs/OPENAI.md) covers file locations, permissions and what each source returns.
 
 ## Claude features
 
@@ -206,7 +209,7 @@ The web exporters rely on internal APIs at claude.ai and chatgpt.com. Those APIs
 
 ## Known limitations
 
-- ChatGPT and Codex export the history their source returns. Some cloud tasks expose only current turns. ChatGPT project files, attachment bytes and private reasoning are outside the transcript export. Library management, scheduled backups and folder sync remain Claude features.
+- ChatGPT and Codex only expose the history and files available to your account. Some cloud tasks return only current turns. Files can expire, and some Canvas edits cannot be reconstructed. Private reasoning is excluded. Library management, scheduled backups and folder sync remain Claude features.
 - The project and file endpoints are claude.ai's internal ones. They are undocumented and can change without notice.
 - Word files usually come back as the text claude.ai extracted, and images sometimes as a preview. The manifest says which.
 - Files Claude made in its sandbox are downloaded through claude.ai's internal addresses. Once claude.ai has discarded a conversation's sandbox, a file that was built by a script can no longer be had: it is listed as missing in `artifacts.json`. A text file Claude wrote with its file tools is rebuilt from the conversation and marked `reconstructed`; if Claude later changed it by running a command, the real file differs.
