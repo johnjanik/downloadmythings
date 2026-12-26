@@ -26,11 +26,12 @@ describe('manifests', () => {
     expect(chrome.name.toLowerCase()).not.toContain('claude');
   });
 
-  it('requires only claude.ai and offers chatgpt.com on demand without injecting scripts there', () => {
+  it('requires only claude.ai and offers ChatGPT and its file host on demand without permanent content scripts', () => {
     expect(chrome.host_permissions).toEqual(['https://claude.ai/*']);
     expect(firefox.permissions.filter((p) => p.includes('://'))).toEqual(['https://claude.ai/*']);
-    expect(chrome.optional_host_permissions).toEqual(['https://chatgpt.com/*']);
-    expect(firefox.optional_permissions).toEqual(['https://chatgpt.com/*']);
+    const hosts = ['https://chatgpt.com/*', 'https://files.oaiusercontent.com/*'];
+    expect(chrome.optional_host_permissions).toEqual(hosts);
+    expect(firefox.optional_permissions).toEqual(hosts);
     for (const manifest of [chrome, firefox]) {
       expect(manifest.content_scripts.flatMap((script) => script.matches)).toEqual(['https://claude.ai/*']);
     }

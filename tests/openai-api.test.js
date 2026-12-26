@@ -86,7 +86,8 @@ describe('ChatGPT and Codex web access', () => {
   });
 
   it('can switch to the Codex default page size without losing the failing cursor or archive filter', async () => {
-    const calls = mock(({ searchParams: q }) => {
+    const calls = mock(({ pathname, searchParams: q }) => {
+      if (pathname.endsWith('/environments')) return json([]);
       if (q.get('task_filter') === 'current') return json({ items: [], cursor: null });
       if (!q.has('cursor')) return json({ items: [{ id: 'first' }], cursor: 'abc+/=' });
       if (q.has('limit')) return json({}, 400);
@@ -98,26 +99,28 @@ describe('ChatGPT and Codex web access', () => {
     expect(warnings).toEqual([]);
     expect(rows.map((item) => item.id)).toEqual(['first', 'next', 'last']);
     expect(rows.every((item) => item.archived)).toBe(true);
-    expect(calls.slice(3).map(({ url }) => [url.searchParams.get('cursor'), url.searchParams.get('limit')]))
+    expect(calls.slice(3, -1).map(({ url }) => [url.searchParams.get('cursor'), url.searchParams.get('limit')]))
       .toEqual([['abc+/=', '19'], ['abc+/=', null], ['last', null]]);
   });
 
   it('keeps partial Codex results and reports a persistent HTTP 400 after one fallback', async () => {
-    const calls = mock(({ searchParams: q }) => {
+    const calls = mock(({ pathname, searchParams: q }) => {
+      if (pathname.endsWith('/environments')) return json([]);
       if (q.get('task_filter') === 'archived') return json({ items: [{ id: 'old' }], cursor: null });
       return q.has('cursor') ? json({ detail: 'private' }, 400) : json({ items: [{ id: 'new' }], cursor: 'opaque' });
     });
     const client = await createOpenAIClient(new AbortController().signal);
     const { rows, warnings } = await client.list('codex');
     expect(rows.map((item) => item.id)).toEqual(['new', 'old']);
-    expect(calls).toHaveLength(5);
+    expect(calls.filter(({ url }) => url.pathname.endsWith('/tasks/list'))).toHaveLength(4);
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toMatch(/Active.*400/);
     expect(warnings[0]).not.toMatch(/private|opaque/);
   });
 
   it('uses Codex task filters and opaque cursors, and stops repeated cursors', async () => {
-    const calls = mock(({ searchParams: q }) => {
+    const calls = mock(({ pathname, searchParams: q }) => {
+      if (pathname.endsWith('/environments')) return json([]);
       if (q.get('task_filter') === 'archived') return json({ items: [{ id: 'task_3' }], cursor: null });
       return json({ items: [{ id: q.has('cursor') ? 'task_2' : 'task_1' }], cursor: 'abc+/=' });
     });
@@ -202,7 +205,8 @@ describe('complete web exports', () => {
     const client = await createOpenAIClient(new AbortController().signal);
     const { rows, warnings } = await client.list('all');
     expect(rows.map((row) => row.id)).toEqual(['good', 'libfile_123']);
-    expect(warnings).toEqual(['Skipped 2 unrecognized web items.']);
+    expect(warnings).toContain('Skipped 2 unrecognized web items.');
+    expect(warnings[0]).toContain('No Codex cloud tasks');
     expect(calls.some(({ url }) => url.searchParams.has('parent_directory_id'))).toBe(false);
   });
 
@@ -210,6 +214,7 @@ describe('complete web exports', () => {
     const calls = mock(({ pathname, searchParams: q }) => {
       const empty = { items: [], cursor: null };
       switch (pathname.slice('/backend-api/'.length)) {
+        case 'wham/environments': return json([]);
         case 'conversations': return json(q.get('is_archived') === 'true' ? { items: [{ id: 'shared' }] } : empty);
         case 'wham/tasks/list': return json(q.get('task_filter') === 'current' ? { items: [{ id: 'shared' }] } : empty);
         case 'gizmos/snorlax/sidebar':
@@ -317,6 +322,7 @@ describe('complete web exports', () => {
     expect(rows.length).toBe(1);
     expect(warnings.join(' ')).toMatch(/401.*not requested/);
     await expect(client.download({ id: 'file_1' })).rejects.toMatchObject({ status: 401 });
-    expect(calls).toHaveLength(4);
+    expect(calls.map(({ url }) => url.pathname)).toEqual(['/api/auth/session', '/backend-api/conversations',
+      '/backend-api/conversations', '/backend-api/wham/tasks/list', '/api/auth/session']);
   });
 });

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- ChatGPT file downloads can retry through an open signed-in tab, use alternative Library and project lookups, and fetch signed downloads from the optional files.oaiusercontent.com host. The manifest now distinguishes original files, inline content, snippets and reconstructed source, with SHA-256 hashes, byte counts and retryable failures.
+- Added **Export everything**, whole-project, files-only and chats-only actions, plus incomplete item selection from a previous manifest. The full web backup includes saved memories when available.
+- Added Codex environment discovery, source reconstruction from recorded patches, and a local project folder picker for original files.
+
 - Fixed HTTP 400 errors when loading active and archived Codex cloud tasks by requesting smaller pages. If Codex still rejects the request, the exporter retries that page once using the service’s default page size.
 - **All web data** combines ChatGPT history, project chats, project instructions and files, Codex cloud tasks, Library files and generated images in one download. Project chats also appear under **ChatGPT**.
 - ChatGPT exports include available uploads, generated files, Canvas documents and code by default. Offline imports can recover referenced files from a data ZIP or its extracted folder. ZIP manifests record unavailable files and incomplete edits.

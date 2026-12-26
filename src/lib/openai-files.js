@@ -13,7 +13,7 @@ async function indexCodexFiles(files, signal, report) {
       // Session metadata normally comes first. A long context can push
       // the first question past this preview. Fall back to the filename.
       const preview = await file.slice(0, 128 * 1024).text();
-      let id, title, created;
+      let id, title, created, environment;
       for (const line of preview.split('\n')) {
         let row;
         try { row = JSON.parse(line); } catch (error) { continue; }
@@ -23,13 +23,19 @@ async function indexCodexFiles(files, signal, report) {
           if (typeof item.id === 'string') id = item.id;
           created = item.timestamp || row.timestamp;
           title = item.title;
+          // Group sessions by their recorded project directory. The full
+          // path is an in-memory grouping key only and is never opened.
+          if (typeof item.cwd === 'string' && /^(?:[a-z]:)?[\\/]/i.test(item.cwd)) {
+            const name = item.cwd.split(/[\\/]/).filter(Boolean).pop();
+            if (name) environment = { id: item.cwd, title: name };
+          }
         }
         if (row.type === 'event_msg' && item.type === 'user_message') title = title || item.message;
         if (typeof title === 'string' && title.trim()) break;
       }
       const name = file.name.replace(/\.jsonl$/i, '');
       rows.push({
-        source: 'local', id: id || name,
+        source: 'local', id: id || name, environment,
         title: typeof title === 'string' && title.trim() ? title.trim().replace(/\s+/g, ' ').slice(0, 100) : name,
         archived: path ? path.split('/').includes('archived_sessions') : null,
         created_at: created, updated_at: file.lastModified,
@@ -42,6 +48,21 @@ async function indexCodexFiles(files, signal, report) {
   }
   if (!rows.length && !warnings.length) warnings.push(t('Choose rollout-*.jsonl files or a Codex sessions folder.'));
   return { rows, warnings };
+}
+
+// An explicit project folder selection is separate from selecting session
+// logs. Only retain handles here. No path from a log is ever opened.
+function indexCodexProject(files) {
+  const title = files[0]?.webkitRelativePath?.split('/')[0];
+  if (!title) throw new Error(t('Choose a project folder.'));
+  const entries = files.map((input) => {
+    const [root, ...parts] = input.webkitRelativePath.split('/');
+    if (root !== title || !parts.length || parts.some((part) => !part || part === '..' || part === '.')) {
+      throw new Error(t('Invalid project path.'));
+    }
+    return { kind: 'project', input, name: parts.pop(), directories: parts };
+  });
+  return { rows: [{ source: 'folder', id: crypto.randomUUID(), title, files: entries, archived: null }], warnings: [] };
 }
 
 // ChatGPT exports put the file ID before the original filename, sometimes
@@ -133,4 +154,4 @@ async function readChatGPTFiles(files, signal, report) {
   return { rows, warnings };
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { indexCodexFiles, readChatGPTFiles };
+if (typeof module !== 'undefined' && module.exports) module.exports = { indexCodexFiles, indexCodexProject, readChatGPTFiles };

@@ -15,12 +15,15 @@ module.exports = async function testOpenAI({ context, panel, watch, check, readD
     const headers = {
       'Access-Control-Allow-Origin': new URL(page.url()).protocol + '//' + new URL(page.url()).host,
       'Access-Control-Allow-Credentials': 'true',
-      'Access-Control-Allow-Headers': 'authorization,chatgpt-account-id'
+      'Access-Control-Allow-Headers': 'authorization,chatgpt-account-id,chatgpt-project-id'
     };
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
     calls.push({ url, method: request.method(), auth: request.headers().authorization });
     const reply = (json) => route.fulfill({ status: 200, headers, json });
     if (url.pathname === '/api/auth/session') return reply({ accessToken: 'fixture' });
+    if (url.pathname === '/backend-api/memories') return reply({ memories: [
+      { id: 'one', content: 'Saved preference', updated_at: '2026-01-01', private: 'not in archive' }
+    ] });
     if (url.pathname === '/backend-api/conversations') {
       const archived = url.searchParams.get('is_archived') === 'true';
       return reply({ items: [{ id: archived ? 'old' : 'new', title: archived ? 'Older' : 'Newer' }], total: 1 });
@@ -43,7 +46,7 @@ module.exports = async function testOpenAI({ context, panel, watch, check, readD
     }
     if (url.pathname === '/backend-api/estuary/content') {
       return route.fulfill({ status: 200, headers, contentType: 'application/octet-stream',
-        body: Buffer.from('bytes for ' + url.searchParams.get('id')) });
+        body: Buffer.from((url.searchParams.get('id') === 'file-brief' ? '%PDF-1.7 ' : '') + 'bytes for ' + url.searchParams.get('id')) });
     }
     if (url.pathname.startsWith('/backend-api/conversation/')) {
       const id = url.pathname.split('/').pop();
@@ -53,6 +56,7 @@ module.exports = async function testOpenAI({ context, panel, watch, check, readD
       data.mapping.answer.message.metadata = { writing_blocks: { a: { title: 'Memo', content: 'Final draft' } } };
       return reply(data);
     }
+    if (url.pathname === '/backend-api/wham/environments') return reply([]);
     if (url.pathname === '/backend-api/wham/tasks/list') {
       if (Number(url.searchParams.get('limit')) > 19) return route.fulfill({ status: 400, headers, json: {} });
       return reply({ items: url.searchParams.get('task_filter') === 'current' ? [task().task] : [], cursor: null });
@@ -173,14 +177,41 @@ module.exports = async function testOpenAI({ context, panel, watch, check, readD
   check('one web download includes project chats, instructions, project and Library files and Codex changes',
     report.saved.length === 6 && !report.failures.length && !report.warnings.length &&
     !report.saved.find((item) => item.source === 'codex').warnings.length &&
-    full.file(/^Projects\/Work\/Active\/.+\.json$/).length === 1 &&
+    full.file(/^Projects\/Work\/chats\/.+\.json$/).length === 1 &&
+    full.file('Projects/Work/manifest.json') &&
     await full.file('Projects/Work/instructions.md').async('string') === 'Be direct' &&
-    await full.file('Projects/Work/files/Brief.pdf').async('string') === 'bytes for file-brief' &&
+    await full.file('Projects/Work/files/Brief.pdf').async('string') === '%PDF-1.7 bytes for file-brief' &&
     await full.file('Library/Book.xlsx').async('string') === 'bytes for file-lib' &&
     full.file(/^Codex\/Active\/.*Changes\.diff$/).length === 1);
   check('only chatgpt.com is requested, with no bearer token on signed file downloads',
-    await page.evaluate(() => window.grants.length === 5 && window.grants.every((origins) => origins.join() === 'https://chatgpt.com/*'))
+    await page.evaluate(() => window.grants.length === 5 && window.grants.every((origins) =>
+      origins.join() === 'https://chatgpt.com/*,https://files.oaiusercontent.com/*'))
       && calls.every((req) => req.method === 'GET' && (['/api/auth/session', '/backend-api/estuary/content'].includes(req.url.pathname)
         ? !req.auth : req.auth === 'Bearer fixture')));
+  await page.fill('#zipFilename', 'Workspace');
+  const onlyFiles = await download('#onlyFiles');
+  const files = await JSZip.loadAsync(onlyFiles.data);
+  check('files-only keeps the PDF and omits transcripts and memory', onlyFiles.name === 'Workspace.zip' &&
+    files.file('Projects/Work/files/Brief.pdf') && !files.file('memory.json') &&
+    !files.file(/^Projects\/Work\/chats\/.+\.json$/).length);
+  const project = await JSZip.loadAsync((await download('#saveProject')).data);
+  check('whole project has a chat, project files, instructions and a separate manifest',
+    project.file('Projects/Work/manifest.json') && project.file('Projects/Work/instructions.md') &&
+    project.file('Projects/Work/files/Brief.pdf') && project.file(/^Projects\/Work\/chats\/.+\.json$/).length === 1 &&
+    !project.file('Library/Book.xlsx'));
+  const previous = { failures: [{ source: 'file', id: 'file-lib' }], saved: [
+    { source: 'chatgpt', id: 'old', files: [{ fidelity: 'missing' }] }
+  ] };
+  await page.setInputFiles('#manifest', { name: 'manifest.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(previous)) });
+  await page.waitForFunction(() => document.querySelectorAll('#rows input:checked').length === 2);
+  const recovered = await JSZip.loadAsync((await download('#save')).data);
+  check('previous manifest selects only known incomplete entries', recovered.file('Library/Book.xlsx') &&
+    JSON.parse(await recovered.file('manifest.json').async('string')).saved.length === 2);
+  await page.selectOption('#kind', 'file');
+  const account = await JSZip.loadAsync((await download('#everything')).data);
+  check('Export everything loads the whole account and includes saved memories',
+    JSON.parse(await account.file('manifest.json').async('string')).saved.length === 6 &&
+    JSON.stringify(JSON.parse(await account.file('memory.json').async('string'))) ===
+      JSON.stringify([{ id: 'one', content: 'Saved preference', updated_at: '2026-01-01' }]));
   await page.close();
 };

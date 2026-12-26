@@ -33,6 +33,8 @@ input.grow { min-width: min(180px, 100%); }
 .sources button[aria-pressed="true"] { border-color: var(--primary-color); color: var(--text-primary); }
 summary { color: var(--link-color); font-weight: 600; }
 details[open] summary { margin-bottom: 10px; }
+#fileHint details, #fileHint label { margin-top: 8px; }
+#fileHint details { margin-inline-start: 26px; }
 #rows { margin: 0; padding: 0; list-style: none; overflow-y: auto; max-height: 38vh; }
 #rows label { padding: 10px 6px; border-top: 1px solid var(--border-light); }
 #rows label:hover { background: var(--hover-bg); }

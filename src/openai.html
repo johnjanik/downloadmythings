@@ -24,11 +24,12 @@
       </div>
       <section id="web">
         <h2 id="webTitle">ChatGPT chats</h2>
-        <p>Sign in to chatgpt.com in this browser. Allow site access to read active and archived items in your workspace.</p>
-        <p id="allNote" hidden>Includes ChatGPT chats, Codex cloud tasks, project instructions and files, Library files and generated images. Add local Codex sessions separately.</p>
+        <p>Keep a signed-in chatgpt.com tab open for file downloads. Allow access to ChatGPT and its file host when prompted.</p>
+        <p id="allNote" hidden>Export everything loads a fresh list and saves all web chats, Codex tasks, available source, project files, Library files, generated images and saved memories. Add local Codex sessions separately.</p>
         <p id="cloudNote" hidden>Some cloud tasks only return the current turns. Each transcript flags this when it happens.</p>
         <div class="line">
           <button class="primary" id="load">Load history</button>
+          <button id="everything" hidden>Export everything</button>
           <button id="openTab" hidden>Use open tab</button>
           <button id="chooseChats">Open ChatGPT files…</button>
           <input type="file" id="chats" multiple accept=".zip,.json" hidden>
@@ -50,10 +51,13 @@
         <div class="line">
           <button class="primary" id="chooseFolder">Add folder…</button>
           <button id="chooseFiles">Add files…</button>
+          <button id="chooseProject">Add project folder…</button>
+          <input type="file" id="projectFolder" webkitdirectory multiple hidden>
           <input type="file" id="folder" webkitdirectory multiple hidden>
           <input type="file" id="files" multiple accept=".jsonl" hidden>
         </div>
         <p class="hint">Look in ~/.codex or your CODEX_HOME folder. Select the session folders inside it. A file selected individually has no archive label.</p>
+        <p class="hint">Add project folder includes every file the browser supplies from that folder, including private files. Choose the actual source folder for a complete local copy.</p>
       </section>
       <section id="history" hidden>
         <div class="line">
@@ -66,6 +70,7 @@
             <option value="all">All types</option>
             <option value="chatgpt">ChatGPT chats</option>
             <option value="codex">Codex cloud tasks</option>
+            <option value="environment">Codex environments</option>
             <option value="project">Project instructions and files</option>
             <option value="file">Library files and images</option>
           </select>
@@ -77,6 +82,10 @@
           </select>
           <input type="date" id="from" aria-label="Updated from" title="Updated from">
           <input type="date" id="to" aria-label="Updated through" title="Updated through">
+        </div>
+        <div class="line" id="projectActions" hidden>
+          <select class="grow" id="project" aria-label="Project"></select>
+          <button id="saveProject">Download entire project</button>
         </div>
         <div class="line">
           <label class="grow"><input type="checkbox" id="all"> Select all matches</label>
@@ -96,15 +105,34 @@
           </select>
         </div>
         <label><input type="checkbox" id="metadata" checked> Metadata (dates, model, link)</label>
-        <label><input type="checkbox" id="includeFiles" checked> Include uploads, generated files, images, Canvas documents and code</label>
-        <p id="fileHint" class="hint">Files from every branch go into a ZIP. Check manifest.json for unavailable files and incomplete edits.</p>
+        <label><input type="checkbox" id="includeFiles" checked> Include original files and artifacts</label>
+        <div id="fileHint">
+          <p class="hint">Files from every visible branch go into a ZIP with their original extensions. Exported code is never executed.</p>
+          <details>
+            <summary>File and project settings</summary>
+            <label><input type="checkbox" id="includeKnowledge" checked> Project and Library files</label>
+            <label><input type="checkbox" id="includeInstructions" checked> Project instructions</label>
+            <label><input type="checkbox" id="includeAttachments" checked> Chat attachments</label>
+            <label><input type="checkbox" id="extractArtifacts" checked> Generated files, images and Canvas documents</label>
+            <label><input type="checkbox" id="includeCode" checked> Codex patches and source files reconstructed from them</label>
+            <label><input type="checkbox" id="includeSnippets" checked> Code blocks as separate snippet files</label>
+            <label><input type="checkbox" id="flattenArtifacts"> Collect chat artifacts in one folder</label>
+          </details>
+        </div>
         <p id="transcriptHint" class="hint" hidden>Transcript only. Project files, Library files and images are hidden from the list.</p>
         <label><input type="checkbox" id="thinking"> Include available thinking summaries</label>
         <label><input type="checkbox" id="tools"> Include tool calls, results and diffs</label>
+        <label id="frontMatterLabel"><input type="checkbox" id="frontMatter"> YAML front matter in Markdown</label>
+        <label id="zipLabel">ZIP filename <input id="zipFilename" class="grow" placeholder="Automatic" autocomplete="off"></label>
         <p class="hint">Review exports before sharing. Tool output can contain private code, paths and secrets. Open downloaded files only if you trust their contents.</p>
         <div class="line" id="actions" hidden>
           <button class="primary" id="save" disabled>Download selected</button>
           <button id="saveAll">Download all matches</button>
+          <button id="onlyFiles">Download files only</button>
+          <button id="onlyChats">Download chats only</button>
+          <button id="retry">Select incomplete items</button>
+          <button id="loadManifest">Select from previous manifest…</button>
+          <input type="file" id="manifest" accept=".json" hidden>
         </div>
       </section>
     </fieldset>
@@ -124,9 +152,11 @@
   <script src="lib/files.js"></script>
   <script src="lib/exporter.js"></script>
   <script src="lib/openai-history.js"></script>
+  <script src="lib/openai-relay.js"></script>
   <script src="lib/openai-api.js"></script>
   <script src="lib/openai-files.js"></script>
   <script src="lib/openai-transcripts.js"></script>
+  <script src="lib/openai-code.js"></script>
   <script src="lib/openai-assets.js"></script>
   <script src="lib/openai-export.js"></script>
   <script src="openai.js"></script>

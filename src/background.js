@@ -9,9 +9,7 @@ function contentScriptFiles() {
   return chrome.runtime.getManifest().content_scripts[0].js;
 }
 
-function injectContentScripts(tabId) {
-  const files = contentScriptFiles();
-
+function injectContentScripts(tabId, files = contentScriptFiles()) {
   // Chrome MV3
   if (chrome.scripting && chrome.scripting.executeScript) {
     return chrome.scripting.executeScript({ target: { tabId }, files });
@@ -124,6 +122,21 @@ if (firefoxSidebar() && toolbarButton().onClicked) {
 
 // The popup asks for this when a claude.ai tab does not answer its message.
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  // Only the extension's export tab can request the file reader. Pick
+  // the site here, with a fixed script and no caller-supplied target.
+  if (request.action === 'ensureOpenAIFileRelay') {
+    if (sender.id !== chrome.runtime.id || sender.url?.split('#')[0] !== chrome.runtime.getURL('openai.html')) return false;
+    chrome.tabs.query({ url: 'https://chatgpt.com/*' }, (tabs) => {
+      const tab = tabs?.find((item) => item.active) || tabs?.[0];
+      if (chrome.runtime.lastError || !tab) return sendResponse(null);
+      injectContentScripts(tab.id, ['lib/openai-tab.js']).then(
+        () => sendResponse(tab.id),
+        () => sendResponse(null)
+      );
+    });
+    return true;
+  }
+
   // The in-page button asks for the print page; content scripts cannot open tabs
   if (request.action === 'openPrintPage') {
     chrome.tabs.create({ url: chrome.runtime.getURL('print.html') }, () => sendResponse({ success: true }));

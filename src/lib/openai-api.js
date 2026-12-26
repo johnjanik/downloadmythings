@@ -24,13 +24,14 @@ function openAITarget(url) {
 // asking, so a long export of every chat survives a rate limit without hammering.
 var dmtOpenAIRetry = { attempts: 3, baseMs: 5000, maxMs: 120000 };
 
-async function openAIGet(path, headers, signal, binary = false) {
+async function openAIGet(path, headers, signal, binary = false, cookies = !binary) {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await openAIGetOnce(path, headers, signal, binary);
+      return await openAIGetOnce(path, headers, signal, binary, cookies);
     } catch (error) {
       if (signal.aborted || ![429, 502, 503, 504].includes(error.status) || attempt >= dmtOpenAIRetry.attempts) throw error;
-      const wait = Math.min(error.retryAfterMs || dmtOpenAIRetry.baseMs * 2 ** attempt, dmtOpenAIRetry.maxMs);
+      if (error.retryAfterMs > dmtOpenAIRetry.maxMs) throw error;
+      const wait = error.retryAfterMs || Math.min(dmtOpenAIRetry.baseMs * 2 ** attempt, dmtOpenAIRetry.maxMs);
       await new Promise((resolve, reject) => {
         const stop = () => { clearTimeout(timer); reject(new DOMException('Cancelled', 'AbortError')); };
         const timer = setTimeout(() => { signal.removeEventListener('abort', stop); resolve(); }, wait);
@@ -41,8 +42,9 @@ async function openAIGet(path, headers, signal, binary = false) {
 }
 
 // Never put response bodies, URLs or authentication information into errors.
-async function openAIGetOnce(path, headers, signal, binary) {
-  if (path !== '/api/auth/session' && !path.startsWith('/backend-api/')) {
+async function openAIGetOnce(path, headers, signal, binary, cookies) {
+  const external = binary && path.startsWith('https://files.oaiusercontent.com/');
+  if (!external && path !== '/api/auth/session' && !path.startsWith('/backend-api/')) {
     throw new Error(t('Invalid chat or task address.'));
   }
   const request = new AbortController();
@@ -53,22 +55,23 @@ async function openAIGetOnce(path, headers, signal, binary) {
   try {
     let response;
     try {
-      response = await fetch(DMT_CHATGPT_ORIGIN + path, {
-        method: 'GET', credentials: binary ? 'omit' : 'include', cache: 'no-store', redirect: 'error',
-        referrerPolicy: 'no-referrer', headers, signal: request.signal
+      response = await fetch(external ? path : DMT_CHATGPT_ORIGIN + path, {
+        method: 'GET', credentials: cookies && !external ? 'include' : 'omit', cache: 'no-store', redirect: 'error',
+        referrerPolicy: 'no-referrer', headers: binary ? {} : headers, signal: request.signal
       });
     } catch (error) {
       if (signal.aborted) throw error;
       throw new Error(t('Could not reach chatgpt.com. Check your connection and site permission.'));
     }
     if (!response.ok) {
-      let message = t('chatgpt.com returned HTTP {0}.', response.status);
-      if (response.status === 401 || response.status === 403) {
+      let message = binary ? t('File download returned HTTP {0}.', response.status) : t('chatgpt.com returned HTTP {0}.', response.status);
+      if (!binary && (response.status === 401 || response.status === 403)) {
         message += ' ' + t('Check your sign-in and workspace access on chatgpt.com.');
       }
       if (response.status === 429) message += ' ' + t('Too many requests. Try again later.');
-      const retryAfter = Number(response.headers.get('retry-after'));
-      throw Object.assign(new Error(message), { status: response.status, retryAfterMs: retryAfter > 0 ? retryAfter * 1000 : 0 });
+      const retryAfter = response.headers.get('retry-after');
+      const delay = isNaN(Number(retryAfter)) ? Date.parse(retryAfter) - Date.now() : Number(retryAfter) * 1000;
+      throw Object.assign(new Error(message), { status: response.status, retryAfterMs: delay > 0 ? delay : 0 });
     }
     try {
       if (binary) return { content: new Uint8Array(await response.arrayBuffer()), mime: response.headers.get('content-type') };
@@ -84,8 +87,8 @@ async function openAIGetOnce(path, headers, signal, binary) {
   }
 }
 
-// Sign in once for the operation. Credentials stay in this closure and
-// are never passed to the file readers, the renderer or extension storage.
+// The session stays in memory. Only the API client and isolated ChatGPT
+// tab fallback can send authenticated requests. No credentials in exports.
 async function createOpenAIClient(signal) {
   const session = await openAIGet('/api/auth/session', { Accept: 'application/json' }, signal);
   if (!session || typeof session.accessToken !== 'string' || !session.accessToken) {
@@ -95,14 +98,30 @@ async function createOpenAIClient(signal) {
   if (session.account && typeof session.account.id === 'string' && session.account.id) {
     headers['ChatGPT-Account-Id'] = session.account.id;
   }
-  // Stop all subsequent requests on a terminal error, including when a
-  // partial result (e.g. the current task turns) can still be saved.
+  let triedRefresh = false;
+  async function refresh() {
+    if (triedRefresh || signal.aborted) return false;
+    triedRefresh = true;
+    let next;
+    try { next = await openAIGet('/api/auth/session', { Accept: 'application/json' }, signal); }
+    catch (error) {
+      if (signal.aborted) throw error;
+      return false;
+    }
+    if (!next?.accessToken || next.user?.id !== session.user?.id || next.account?.id !== session.account?.id ||
+        (!session.user?.id && !session.account?.id) || headers.Authorization === 'Bearer ' + next.accessToken) return false;
+    headers.Authorization = 'Bearer ' + next.accessToken;
+    return true;
+  }
+  // A refused signed link says nothing about the user's login. Only
+  // authenticated requests can mark the whole session as unavailable.
   let stopped;
-  async function get(path, binary = false) {
+  async function get(path) {
     if (stopped) throw stopped;
     try {
-      return await openAIGet('/backend-api/' + path, binary ? {} : headers, signal, binary);
+      return await openAIGet('/backend-api/' + path, { ...headers }, signal);
     } catch (error) {
+      if (error.status === 401 && await refresh()) return get(path);
       if ([401, 429].includes(error.status)) stopped = error;
       throw error;
     }
@@ -130,48 +149,152 @@ async function createOpenAIClient(signal) {
     }
   }
 
-  async function download({ id, libraryId, conversationId, projectId, messageId, sandboxPath }) {
-    const query = new URLSearchParams();
-    let path;
+  const relay = typeof openAIFileRelay === 'function' && openAIFileRelay(signal);
+  const preferTab = new Set();
+  let useCookies = false;
+  let fileLimit;
+
+  async function fileRequest(path, stage, extra = {}) {
+    const binary = stage === 'content';
+    const external = path.startsWith('https://');
+    const auth = binary ? {} : { ...headers, ...extra };
+    const throughTab = () => relay(path, auth);
+    if (stopped || fileLimit) {
+      const previous = stopped || fileLimit;
+      throw Object.assign(new Error(previous.message), { status: previous.status, stage: 'not-requested' });
+    }
+    if (!external && preferTab.has(stage)) {
+      try { return await throughTab(); }
+      catch (error) {
+        if (signal.aborted || error.status === 429) throw error;
+        preferTab.delete(stage);
+      }
+    }
+    try {
+      return await openAIGet(path, auth, signal, binary, !binary || (useCookies && !external));
+    } catch (error) {
+      if (signal.aborted || external || ![undefined, 0, 401, 403].includes(error.status)) throw error;
+      if (!binary && error.status === 401 && await refresh()) return fileRequest(path, stage, extra);
+      if (binary && !useCookies) {
+        try {
+          const result = await openAIGet(path, {}, signal, true, true);
+          useCookies = true;
+          return result;
+        } catch (retry) {
+          if (signal.aborted || retry.status === 429) throw retry;
+        }
+      }
+      if (relay) {
+        try {
+          const result = await throughTab();
+          preferTab.add(stage);
+          return result;
+        } catch (retry) {
+          if (signal.aborted || retry.status === 429) throw retry;
+        }
+      }
+      throw error;
+    }
+  }
+
+  // Try the same authorized sources as the file viewer. Only file IDs
+  // and context from API fields are eligible, never URLs in a message.
+  function candidates({ id, libraryId, conversationId, projectId, messageId, sandboxPath }) {
+    const paths = [];
     if (sandboxPath) {
       if (!valid(conversationId) || !valid(messageId) || typeof sandboxPath !== 'string' ||
           !sandboxPath.startsWith('/mnt/data/') || /[\\\x00-\x1f]/.test(sandboxPath) ||
           sandboxPath.split('/').some((part) => part === '.' || part === '..')) {
         throw new Error(t('Invalid sandbox file reference.'));
       }
-      query.set('message_id', messageId);
-      query.set('sandbox_path', sandboxPath);
-      path = 'conversation/' + conversationId + '/interpreter/download';
-    } else if (valid(libraryId) && /^libfile_/.test(libraryId) && (!id || id === libraryId)) {
-      path = 'files/library/files/' + libraryId + '/content_url';
-    } else {
-      if (!valid(id)) throw new Error(t('Missing or invalid file ID.'));
-      if (valid(conversationId)) query.set('conversation_id', conversationId);
-      if (valid(projectId)) query.set('gizmo_id', projectId);
-      query.set('download_intent', 'false');
-      query.set('inline', 'false');
-      path = 'files/download/' + id;
+      const params = new URLSearchParams({ message_id: messageId, sandbox_path: sandboxPath });
+      paths.push('conversation/' + conversationId + '/interpreter/download?' + params);
     }
-    const info = await get(path + (query.toString() ? '?' + query : ''));
-    const address = info?.download_url || info?.content_url;
-    if (info?.status === 'error' || typeof address !== 'string' || !address) {
-      throw new Error(t('File unavailable or expired.'));
+    if (valid(id) && !id.startsWith('libfile_')) {
+      const params = new URLSearchParams();
+      if (valid(conversationId)) params.set('conversation_id', conversationId);
+      if (valid(projectId)) params.set('gizmo_id', projectId);
+      params.set('download_intent', 'false');
+      params.set('inline', 'false');
+      paths.push('files/download/' + id + '?' + params);
     }
-
-    // Never send the session token, account header or cookies to a signed
-    // link. Reject arbitrary paths, external origins and redirects.
-    let url;
-    try { url = new URL(address, DMT_CHATGPT_ORIGIN); } catch (error) { /* rejected below */ }
-    if (url?.origin !== DMT_CHATGPT_ORIGIN || url.username || url.password ||
-        url.pathname !== '/backend-api/estuary/content') throw new Error(t('Unsupported file download address.'));
-    const file = await get('estuary/content' + url.search, true);
-    if (file.mime?.startsWith('text/html') && !info.mime_type?.startsWith('text/html') && !/\.html?$/i.test(info.file_name)) {
-      throw new Error(t('Received a web page instead of the file.'));
+    const library = libraryId || id;
+    if (valid(library) && library.startsWith('libfile_')) {
+      paths.push('files/library/files/' + library + '/content_url');
     }
-    return { ...file, name: info.file_name, mime: file.mime || info.mime_type };
+    if (valid(id) && !id.startsWith('libfile_')) {
+      if (valid(conversationId)) {
+        paths.push('files/download/' + id + '?download_intent=false&check_context_scopes_for_conversation_id=' + conversationId);
+      }
+      paths.push('files/' + id + '/download');
+    }
+    if (!paths.length) throw new Error(t('Missing or invalid file ID.'));
+    return paths;
   }
 
-  return { list: (source, report) => openAIHistory(source, get, signal, report), detail, download };
+  async function download(file) {
+    const context = valid(file.projectId) ? { 'ChatGPT-Project-Id': file.projectId } : {};
+    let failure;
+    for (const candidate of candidates(file)) {
+      let stage = 'lookup';
+      try {
+        const info = await fileRequest('/backend-api/' + candidate, stage, context);
+        const address = info?.download_url || info?.content_url;
+        if (info?.status === 'error' || typeof address !== 'string' || !address) {
+          throw new Error(t('File unavailable or expired.'));
+        }
+        stage = 'content';
+        let url;
+        try { url = new URL(address, DMT_CHATGPT_ORIGIN); } catch (error) { /* rejected below */ }
+        const sameSite = url?.origin === DMT_CHATGPT_ORIGIN && url.pathname === '/backend-api/estuary/content';
+        const cdn = url?.origin === 'https://files.oaiusercontent.com';
+        if ((!sameSite && !cdn) || url.username || url.password) {
+          throw new Error(t('Unsupported file download address.'));
+        }
+        const result = await fileRequest(cdn ? url.href : url.pathname + url.search, stage);
+        stage = 'validation';
+        const mime = result.mime || info.mime_type || file.mime;
+        const name = info.file_name || file.name;
+        const bytes = result.content;
+        if (!bytes.length && info.file_size_bytes !== 0) throw new Error(t('Received an empty file.'));
+        if (mime?.startsWith('text/html') && !info.mime_type?.startsWith('text/html') && !/\.html?$/i.test(name)) {
+          throw new Error(t('Received a web page instead of the file.'));
+        }
+        if ((/\.pdf$/i.test(name) || mime === 'application/pdf') &&
+            !new TextDecoder().decode(bytes.subarray(0, 1024)).includes('%PDF-')) {
+          throw new Error(t('The response was not a PDF.'));
+        }
+        if (mime?.startsWith('application/json') && !/\.json$/i.test(name) && info.mime_type !== 'application/json' &&
+            bytes.length < 65536) {
+          let envelope;
+          try { envelope = JSON.parse(new TextDecoder().decode(bytes)); } catch (error) { /* the file may have an inaccurate MIME type */ }
+          if (envelope?.error || envelope?.status === 'error' || envelope?.detail) {
+            throw new Error(t('Received an error response instead of the file.'));
+          }
+        }
+        return { ...result, name, mime, source: candidate.includes('content_url') ? 'library'
+          : candidate.includes('interpreter') ? 'sandbox' : 'file' };
+      } catch (error) {
+        if (signal.aborted) throw error;
+        error.stage = error.stage || stage;
+        error.fileOnly = !stopped;
+        if (error.status === 429) fileLimit = error;
+        if (fileLimit || stopped) throw error;
+        // Keep the most useful error when a later fallback does not exist.
+        if (!failure || stage !== 'lookup') failure = error;
+        if (!error.status && !file.libraryId && !file.conversationId && !file.projectId) break;
+      }
+    }
+    throw failure;
+  }
+
+  async function memory() {
+    const result = await get('memories?include_memory_entries=true');
+    if (!Array.isArray(result?.memories)) throw new Error(t('No memory list was returned.'));
+    return result.memories.map(({ id, content, updated_at }) => ({ id, content, updated_at }));
+  }
+
+  return { list: (source, report) => openAIHistory(source, get, signal, report), detail, download, memory };
 }
 
 if (typeof module !== 'undefined' && module.exports) {
