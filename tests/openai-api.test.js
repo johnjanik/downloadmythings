@@ -193,6 +193,32 @@ describe('ChatGPT and Codex web access', () => {
 });
 
 describe('complete web exports', () => {
+  it('returns an empty Codex list after all task lists succeed and retains its coverage note', async () => {
+    const calls = mock(({ pathname }) => pathname.endsWith('/environments') ? json([]) : json({ items: [] }));
+    const client = await createOpenAIClient(new AbortController().signal);
+    const result = await client.list('codex');
+    expect(result.rows).toEqual([]);
+    expect(result.codexNotice).toContain('No Codex cloud tasks');
+    expect(result.warnings).toEqual([result.codexNotice]);
+    expect(calls.filter(({ url }) => url.pathname.endsWith('/tasks/list'))
+      .map(({ url }) => url.searchParams.get('task_filter'))).toEqual(['current', 'archived', 'all']);
+  });
+
+  it('keeps a failing Codex lookup distinct from an empty result while preserving ChatGPT history', async () => {
+    mock(({ pathname, searchParams }) => {
+      if (searchParams.get('is_archived') === 'false') return json({ items: [{ id: 'chat' }] });
+      if (searchParams.get('task_filter') === 'archived') return json({}, 403);
+      if (pathname.endsWith('/environments')) return json([]);
+      return json({ items: [] });
+    });
+    const client = await createOpenAIClient(new AbortController().signal);
+    const result = await client.list('all');
+    expect(result.rows.map((row) => row.id)).toEqual(['chat']);
+    expect(result.codexNotice).toBe('');
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toMatch(/codex.*Archived.*403/);
+  });
+
   it('keeps valid items after malformed entries and skips external Library folders', async () => {
     const calls = mock(({ pathname, searchParams }) => {
       if (pathname.endsWith('/nodes')) return json({ items: [

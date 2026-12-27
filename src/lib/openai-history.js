@@ -6,6 +6,7 @@ async function openAIHistory(source, get, signal, report = () => {}) {
   const rows = new Map();
   const warnings = [];
   const codexTasks = 'wham/tasks/list';
+  let codexNotice = '';
   let stopped = false;
   let skipped = 0;
   const valid = (id) => typeof id === 'string' && /^[\w-]+$/.test(id);
@@ -100,7 +101,11 @@ async function openAIHistory(source, get, signal, report = () => {}) {
   // The two dashboard lists can both be empty even when a workspace
   // has environments. Ask for all tasks within each environment, keeping
   // one copy of overlapping results. Do not export environment secrets.
-  async function codexProjects() {
+  async function codexHistory() {
+    const priorWarnings = warnings.length;
+    const priorSkipped = skipped;
+    await chats('codex');
+    if (stopped) return;
     const hasTasks = () => [...rows.values()].some((row) => row.source === 'codex');
     const all = (project) => pages(codexTasks, {
       limit: '19', task_filter: 'all', ...(project && { environment_id: project.id })
@@ -123,7 +128,11 @@ async function openAIHistory(source, get, signal, report = () => {}) {
       if (stopped) break;
       await attempt(t('Codex tasks may be missing for {0}.', project.title), () => all(project));
     }
-    if (!stopped && !hasTasks()) warnings.push(t('No Codex cloud tasks were returned. Check the workspace or add local Codex sessions.'));
+    // Only describe cleanly empty lists as empty. Failed reads and unknown
+    // records already produce warnings and leave cloud coverage uncertain.
+    if (!hasTasks() && warnings.length === priorWarnings && skipped === priorSkipped) {
+      codexNotice = t('No Codex cloud tasks were returned for this workspace. If you see a task online, try loading its link. For sessions or projects on this computer, choose Local Codex.');
+    }
   }
 
   async function chats(kind) {
@@ -203,15 +212,15 @@ async function openAIHistory(source, get, signal, report = () => {}) {
   }
 
   if (source !== 'codex') await chats('chatgpt');
-  if (source !== 'chatgpt') {
-    await chats('codex');
-    if (!stopped) await codexProjects();
-  }
+  if (source !== 'chatgpt' && !stopped) await codexHistory();
   if (source !== 'codex' && !stopped) await projects();
   if (source === 'all' && !stopped) await library();
   if (skipped) warnings.push(t('Skipped {0} unrecognized web items.', skipped));
   if (!rows.size && warnings.length) throw new Error(warnings.join(' '));
-  return { rows: [...rows.values()], warnings };
+  // Preserve the coverage note in exported manifests. A successful empty
+  // Codex-only reload should replace the old list instead of throwing.
+  if (codexNotice) warnings.unshift(codexNotice);
+  return { rows: [...rows.values()], warnings, codexNotice };
 }
 
 if (typeof module !== 'undefined' && module.exports) module.exports = openAIHistory;

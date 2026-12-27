@@ -108,6 +108,7 @@
           <input type="file" id="exportFolder" webkitdirectory multiple hidden>
         </div>
         <p id="chatNote" class="hint">For offline use, open your ChatGPT export ZIP, its extracted folder or just the conversations JSON files. Include the folder or ZIP for attachments.</p>
+        <p id="codexNotice" role="status" hidden></p>
         <details>
           <summary>Load one chat or task by link</summary>
           <div class="line">
@@ -134,6 +135,10 @@
         <div class="line">
           <h2 class="grow" id="total"></h2>
           <button id="clear">Clear list</button>
+        </div>
+        <div id="sourceCounts" role="status" hidden>
+          <p id="chatgptCounts"></p>
+          <p id="codexCounts"></p>
         </div>
         <div class="line">
           <input type="search" class="grow" id="search" placeholder="Search by title" aria-label="Search by title">

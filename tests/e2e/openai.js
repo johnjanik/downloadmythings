@@ -5,6 +5,7 @@ const { chat, task, rollout } = require('../openai-fixtures.js');
 module.exports = async function testOpenAI({ context, panel, watch, check, readDownload, JSZip }) {
   const calls = [];
   let allWeb = false;
+  let emptyCloud = false;
   const [page] = await Promise.all([context.waitForEvent('page'), panel.click('#openOpenAI')]);
   watch(page, 'ChatGPT & Codex');
   await page.waitForSelector('#load');
@@ -36,6 +37,12 @@ module.exports = async function testOpenAI({ context, panel, watch, check, readD
     if (url.pathname === '/backend-api/gizmos/g-p-work') return reply({
       gizmo: { instructions: 'Be direct' }, files: [{ id: 'file-brief', name: 'Brief.pdf' }]
     });
+    if (emptyCloud && url.pathname === '/backend-api/files/library/nodes') return reply({
+      items: Array.from({ length: 101 }, (_, i) => ({ id: 'libfile_' + i, file_id: 'file-' + i, name: 'Book ' + i }))
+    });
+    if (emptyCloud && url.pathname === '/backend-api/my/recent/image_gen') return reply({
+      items: [{ file_id: 'file-1' }, { file_id: 'file-image' }]
+    });
     if (url.pathname === '/backend-api/files/library/nodes') return reply({
       items: [{ id: 'libfile_1', kind: 'file', file_id: 'file-lib', name: 'Book.xlsx' }], cursor: null
     });
@@ -60,7 +67,7 @@ module.exports = async function testOpenAI({ context, panel, watch, check, readD
     if (url.pathname === '/backend-api/wham/environments') return reply([]);
     if (url.pathname === '/backend-api/wham/tasks/list') {
       if (Number(url.searchParams.get('limit')) > 19) return route.fulfill({ status: 400, headers, json: {} });
-      return reply({ items: url.searchParams.get('task_filter') === 'current' ? [task().task] : [], cursor: null });
+      return reply({ items: !emptyCloud && url.searchParams.get('task_filter') === 'current' ? [task().task] : [], cursor: null });
     }
     if (url.pathname === '/backend-api/wham/tasks/task_a') return reply(task());
     if (url.pathname === '/backend-api/wham/tasks/task_a/turns') return reply(allWeb ? {
@@ -230,5 +237,31 @@ module.exports = async function testOpenAI({ context, panel, watch, check, readD
       method === 'GET' && !url.pathname.endsWith('/memories')));
   check('a counts-only report omits titles, IDs, paths, file hashes and contents',
     !/file-brief|Book.xlsx|task_a|\.pdf|fixture|[a-f0-9]{64}|Saved preference/.test(JSON.stringify(summary)));
+  await page.click('#verification > summary');
+  emptyCloud = true;
+  await page.click('#load');
+  await page.waitForSelector('#codexNotice:not([hidden])');
+  check('empty Codex lists explain a populated web total without reporting a request failure',
+    await page.textContent('#total') === '106 web items loaded' &&
+    await page.textContent('#chatgptCounts') === 'ChatGPT chats 3 · ChatGPT projects 1 · Library files 101 · Images 1' &&
+    await page.textContent('#codexCounts') === 'Codex cloud tasks 0 · Codex environments 0' &&
+    await page.isHidden('#warnings') && await page.locator('#rows li').count() === 100);
+  await page.selectOption('#kind', 'codex');
+  check('the Codex filter shows zero matches without changing loaded totals',
+    await page.textContent('#count') === '0 selected of 0 matches' && await page.isDisabled('#saveAll') &&
+    await page.textContent('#total') === '106 web items loaded');
+  await page.click('[data-source="codex"]');
+  emptyCloud = false;
+  await page.click('#load');
+  await page.waitForSelector('#rows li');
+  check('the cloud-only list shows tasks without stale combined totals or notices',
+    await page.isHidden('#chatgptCounts') && await page.isHidden('#codexNotice') &&
+    (await page.textContent('#codexCounts')).includes('Codex cloud tasks 1'));
+  emptyCloud = true;
+  await page.click('#load');
+  await page.waitForSelector('#codexNotice:not([hidden])');
+  check('an empty Codex reload clears the old task and download actions',
+    await page.isHidden('#history') && await page.isHidden('#actions') &&
+    await page.locator('#rows li').count() === 0 && await page.isHidden('#warnings'));
   await page.close();
 };

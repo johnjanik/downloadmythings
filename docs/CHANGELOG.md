@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **All web data** now shows how many items came from each source. An empty Codex task list is shown separately from request errors. Reloading an empty Codex list clears any previously loaded tasks.
+
 - Added local verification of ChatGPT and Codex ZIP parts against the manifest, including original file hashes, PDF markers and a separate inventory of ZIP attachment filenames. Compare with a local source folder or the current web workspace and save a counts-only report.
 - ChatGPT tries an explicit download and supported alternative links when a file preview fails. The summary now shows all error categories.
 
