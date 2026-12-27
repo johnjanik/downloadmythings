@@ -2,119 +2,158 @@
 // source file from a complete base. Never run code or open a path in a log.
 function openAICodeFiles(files) {
   const sources = new Map();
-  const partial = new Set();
+  let index;
 
-  function save(path, content) {
-    if (!path || /[\0\r\n]/.test(path)) return;
-    if (typeof content === 'string') {
-      sources.set(path, content);
-      partial.delete(path);
-    } else {
-      partial.add(path);
-    }
+  function normalize(body) {
+    // With LF headers the CRs on individual diff lines belong to the file.
+    return /(^|[^\r])\n/.test(body) ? body : body.replace(/\r\n/g, '\n');
   }
 
-  function apply(path, lines) {
-    if (!sources.has(path) || partial.has(path)) return save(path);
-    const original = sources.get(path).split('\n');
+  function save(path, content, move, reset = false) {
+    if (!path || /[\0\r\n]/.test(path + (move || ''))) return;
+    const prior = reset ? undefined : sources.get(path);
+    const patchIndexes = prior?.patchIndexes || [];
+    if (patchIndexes.at(-1) !== index) patchIndexes.push(index);
+    const lastKnownContent = content === undefined ? prior?.content ?? prior?.lastKnownContent : undefined;
+    if (move) sources.delete(path);
+    sources.set(move || path, { content, lastKnownContent, patchIndexes });
+  }
+
+  // Keep the newline on each line so empty files have zero lines and
+  // unified diffs can explicitly add or remove a final newline.
+  function apply(content, lines, numbered) {
+    if (content === undefined) return;
+    const endOfFile = !numbered && lines.at(-1) === '*** End of File';
+    if (endOfFile) lines.pop();
+    if (!lines.length) return;
+    const original = content.match(/[^\n]*\n|[^\n]+$/g) || [];
     const output = [];
     let start = 0;
-    for (const hunk of lines.join('\n').split(/^@@.*\n/m).filter(Boolean)) {
-      const edits = hunk.split('\n').filter((line) => /^[ +\-]/.test(line));
-      const before = edits.filter((line) => line[0] !== '+').map((line) => line.slice(1));
-      const after = edits.filter((line) => line[0] !== '-').map((line) => line.slice(1));
-      // Require a unique, exact context match. A guess could corrupt code.
-      if (!before.length) return save(path);
-      let found = -1;
-      for (let i = start; i <= original.length - before.length; i++) {
-        if (original[i] !== before[0] || !before.every((line, n) => line === original[i + n])) continue;
-        if (found !== -1) return save(path);
-        found = i;
+    for (let i = 0; i < lines.length;) {
+      const header = lines[i].startsWith('@@') ? lines[i++] : '';
+      const range = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: .*)?$/.exec(header);
+      if (!range && (numbered || header.startsWith('@@ -'))) return;
+      const before = [];
+      const after = [];
+      let changed = false;
+      while (i < lines.length && !lines[i].startsWith('@@')) {
+        const line = lines[i++];
+        if (!/^[ +\-]/.test(line)) return;
+        if (line[0] !== ' ') changed = true;
+        const noNewline = lines[i] === '\\ No newline at end of file';
+        if (noNewline) i++;
+        const value = line.slice(1) + (noNewline ? '' : '\n');
+        if (line[0] !== '+') before.push(value);
+        if (line[0] !== '-') after.push(value);
       }
-      if (found < 0) return save(path);
-      for (let i = start; i < found; i++) output.push(original[i]);
+      if (!changed) return;
+      const atEnd = endOfFile && i === lines.length;
+      const matches = (offset) => (!atEnd || offset + before.length === original.length) &&
+        before.every((line, n) => original[offset + n] === line);
+      let found = -1;
+      if (range) {
+        // Zero-length ranges point between lines. Require both sets of
+        // coordinates, the hunk lengths and every old line to agree.
+        if (before.length !== Number(range[2] ?? 1) || after.length !== Number(range[4] ?? 1)) return;
+        found = Number(range[1]) - (before.length ? 1 : 0);
+        const target = Number(range[3]) - (after.length ? 1 : 0);
+        if (found < start || found > original.length || target !== output.length + found - start || !matches(found)) return;
+      } else {
+        // apply_patch normally omits line numbers. Do not choose between
+        // multiple matches or invent a position for a contextless insert.
+        if (!before.length && !atEnd) return;
+        for (let j = start; j <= original.length - before.length; j++) {
+          if (!matches(j)) continue;
+          if (found !== -1) return;
+          found = j;
+        }
+        if (found < 0) return;
+      }
+      for (let j = start; j < found; j++) output.push(original[j]);
       for (const line of after) output.push(line);
       start = found + before.length;
     }
-    save(path, output.concat(original.slice(start)).join('\n'));
+    const result = output.concat(original.slice(start));
+    if (result.some((line, i) => i < result.length - 1 && !line.endsWith('\n'))) return;
+    return result.join('');
   }
 
   function patch(body) {
+    const complete = /\n\*\*\* End Patch\s*$/.test(body);
+    body = body.replace(/\n\*\*\* End Patch\s*$/, '');
     for (const section of body.split(/^(?=\*\*\* (?:Add|Update|Delete) File: )/m)) {
-      const [header, ...lines] = section.split('\n');
+      const [header, ...lines] = section.replace(/\n$/, '').split('\n');
       const match = /^\*\*\* (Add|Update|Delete) File: (.+)$/.exec(header);
       if (!match) continue;
       const [, action, path] = match;
-      if (action === 'Delete') {
-        sources.delete(path);
-        partial.delete(path);
-      } else if (action === 'Add') {
-        const contents = lines.filter((line) => line.startsWith('+')).map((line) => line.slice(1));
-        save(path, contents.length ? contents.join('\n') + '\n' : undefined);
+      if (!complete) save(path);
+      else if (action === 'Delete') sources.delete(path);
+      else if (action === 'Add') {
+        const valid = lines.every((line) => line.startsWith('+'));
+        save(path, valid ? lines.map((line) => line.slice(1) + '\n').join('') : undefined, null, valid);
       } else {
-        apply(path, lines);
-        const move = /^\*\*\* Move to: (.+)$/.exec(lines[0]);
-        if (move && sources.has(path)) {
-          save(move[1], sources.get(path));
-          if (partial.has(path)) partial.add(move[1]);
-          sources.delete(path);
-          partial.delete(path);
-        }
+        const move = /^\*\*\* Move to: (.+)$/.exec(lines[0])?.[1];
+        if (move) lines.shift();
+        save(path, apply(sources.get(path)?.content, lines, false), move);
       }
     }
   }
 
-  function diff(body) {
-    for (const section of body.split(/^diff --git /m)) {
-      const path = /^\+\+\+ (?:b\/)?(.+?)(?:\t.*)?$/m.exec(section)?.[1];
-      if (!path || path === '/dev/null') continue;
-      const start = section.search(/^@@ /m);
-      if (start < 0) continue;
-      const lines = section.slice(start).split('\n');
-      if (!/^--- \/dev\/null\s*$/m.test(section)) {
-        apply(path, lines);
-        continue;
-      }
-      const size = /^@@ -0,0 \+1(?:,(\d+))? @@/.exec(lines[0]);
-      const contents = lines.slice(1).filter((line) => line.startsWith('+')).map((line) => line.slice(1));
-      if (!size || contents.length !== Number(size[1] || 1)) save(path);
-      else save(path, contents.join('\n') + (lines.includes('\\ No newline at end of file') ? '' : '\n'));
+  function unified(body, path, move) {
+    const start = body.search(/^@@/m);
+    const header = start < 0 ? body : body.slice(0, start);
+    const target = /^\+\+\+ (?:b\/)?(.+?)(?:\t.*)?$/m.exec(header)?.[1];
+    const base = /^--- (?:a\/)?(.+?)(?:\t.*)?$/m.exec(header)?.[1];
+    const rename = /^rename from (.+)\nrename to (.+)$/m.exec(header);
+    if (!path && rename) [, path, move] = rename;
+    if (!path && target === '/dev/null') {
+      sources.delete(base);
+      return;
     }
+    path ||= target;
+    if (!path) return;
+    // A leading @@ -0,0 alone can also insert at the top of a nonempty file.
+    const added = base === '/dev/null' || /^new file mode \d+$/m.test(header);
+    const prior = added ? '' : sources.get(path)?.content;
+    const lines = start < 0 ? [] : body.slice(start).replace(/\n$/, '').split('\n');
+    const moveOnly = move && (!body || (start < 0 && /^similarity index 100%$/m.test(header)));
+    const content = moveOnly ? prior : apply(prior, lines, true);
+    save(path, content, move, added && content !== undefined);
   }
 
-  const seen = new Set();
-  for (const file of files) {
-    // In Cloud thread items, additions contain the whole body. Updates
-    // contain hunks and cannot supply a missing base file.
+  let previous;
+  for (index = 0; index < files.length; index++) {
+    const file = files[index];
+    if (file.kind !== 'diff') continue;
     if (file.change) {
+      previous = undefined;
       const { type, path, diff, move } = file.change;
-      if (type === 'add') save(path, diff);
-      if (type === 'update') {
-        const start = diff.search(/^@@ /m);
-        if (start < 0) save(path);
-        else apply(path, diff.slice(start).split('\n'));
-        if (move) save(move, partial.has(path) ? undefined : sources.get(path));
-      }
-      if (type === 'delete' || move) {
-        sources.delete(path);
-        partial.delete(path);
-      }
+      if (type === 'add') save(path, diff, null, true);
+      if (type === 'delete') sources.delete(path);
+      if (type === 'update') unified(normalize(diff), path, move);
       continue;
     }
-    if (file.kind !== 'diff' || seen.has(file.content)) continue;
-    seen.add(file.content);
-    const body = file.content.replace(/\r\n/g, '\n');
+    // Repeated reports of a single diff are common. After intervening
+    // edits the same patch may legitimately be applied again.
+    if (file.content === previous) continue;
+    previous = file.content;
+    const body = normalize(file.content);
     if (body.startsWith('*** Begin Patch')) patch(body);
-    else diff(body);
+    else for (const section of body.split(/^diff --git /m)) unified(section);
   }
-  for (const path of new Set([...sources.keys(), ...partial])) {
+  for (const [path, { content, lastKnownContent, patchIndexes }] of sources) {
     const parts = path.replace(/\\/g, '/').split('/').filter((part) => part && part !== '.' && part !== '..');
     const name = parts.pop();
     if (!name) continue;
     // Hide machine-specific absolute directory names.
     const directories = /^(?:[a-z]:)?[\\/]/i.test(path) ? [] : parts;
-    files.push({ kind: 'source', name, directories, content: sources.get(path),
-      fidelity: partial.has(path) ? 'incomplete' : 'reconstructed' });
+    const source = { kind: 'source', name, directories, content, fidelity: 'reconstructed' };
+    if (content === undefined) {
+      source.fidelity = 'incomplete';
+      source.patchIndexes = patchIndexes;
+      if (lastKnownContent !== undefined) source.lastKnownContent = lastKnownContent;
+    }
+    files.push(source);
   }
 }
 

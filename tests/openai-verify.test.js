@@ -9,7 +9,7 @@ const hash = (body) => createHash('sha256').update(body).digest('hex');
 const signal = new AbortController().signal;
 const zipFile = async (zip, name) => new File([await zip.generateAsync({ type: 'nodebuffer' })], name);
 
-async function fixture({ change = false, broken = false, omit = false, duplicate = false } = {}) {
+async function fixture({ change = false, broken = false, omit = false, duplicate = false, expired = false } = {}) {
   const first = new JSZip(), last = new JSZip();
   const manifest = {
     parts: ['test-part1.zip', 'test-part2.zip'], requested: 4, warnings: [],
@@ -43,12 +43,56 @@ async function fixture({ change = false, broken = false, omit = false, duplicate
     { kind: 'library', fidelity: 'missing', name: 'secret.md', message: 'Unsupported file download address.',
       addressCategory: 'other-file-host', stage: 'content' }
   ] });
+  if (expired) {
+    manifest.files.missing++;
+    assets.push({ kind: 'sandbox', name: 'doc.tex', fidelity: 'missing', stage: 'lookup', status: 404 });
+  }
   last.file('manifest.json', JSON.stringify(manifest));
   const parts = [await zipFile(last, manifest.parts[1]), await zipFile(first, manifest.parts[0])];
   return { manifest, parts };
 }
 
 describe('backup verification', () => {
+  it('suggests same-name verified Library paths locally without resolving or sharing missing references', async () => {
+    for (const change of [false, true]) {
+      const { parts } = await fixture({ expired: true, change });
+      const result = await verify.check(parts, { signal });
+      expect(result.summary.missingReferences).toBe(2);
+      expect(result.summary.zip.sameNameReferences).toBe(change ? 0 : 1);
+      expect(result.candidates.get(result.missing[0])).toEqual(change ? undefined : ['Library/doc.tex']);
+      expect(JSON.stringify(result.summary)).not.toContain('doc.tex');
+    }
+  });
+
+  it('counts only same-session patch links, checks their bytes and preserves older missing totals', async () => {
+    const path = 'Codex/Changes.json';
+    const patch = { kind: 'diff', name: 'Changes.json', source: 'inline', fidelity: 'original',
+      path, sha256: hash('edit'), bytes: 4 };
+    const source = { kind: 'source', name: 'main.swift', source: 'inline', fidelity: 'patch-only',
+      patchPaths: [path], path: null, sha256: null, bytes: 0 };
+    const manifest = { parts: ['backup.zip'], saved: [{ source: 'codex', id: 'demo', files: [patch, source] }],
+      failures: [], files: { missing: 0, patchOnly: 1 } };
+    const { summary } = verify.inventory(manifest);
+    expect(summary).toMatchObject({ patchOnly: 1, originals: 0, missingReferences: 0, conflictingEntries: 0 });
+    expect(summary.types.Swift.patchOnly).toBe(1);
+    const zip = new JSZip().file('manifest.json', JSON.stringify(manifest));
+    const check = async () => verify.check([await zipFile(zip, manifest.parts[0])]);
+    expect((await check()).issues).toEqual([{ name: path, reason: 'Absent from ZIP' }]);
+    zip.file(path, 'fake');
+    expect((await check()).issues[0].reason).toBe('Size or SHA-256 mismatch');
+    zip.file(path, 'edit');
+    expect((await check()).issues).toEqual([]);
+    manifest.saved[0].files = [source];
+    manifest.saved.push({ source: 'codex', id: 'other', files: [patch] });
+    const invalid = verify.inventory(manifest).summary;
+    expect(invalid).toMatchObject({ missingReferences: 1, patchOnly: 0 });
+    expect(invalid.conflictingEntries).toBeGreaterThan(0);
+    manifest.files = { missing: 1 };
+    manifest.saved[0].files = [patch, { kind: 'source', name: 'main.swift', stage: 'file',
+      fidelity: 'missing', message: 'Only an edit was available. See the saved patch.' }];
+    expect(verify.inventory(manifest).summary).toMatchObject({ patchOnly: 0, legacyEdits: 1, missingReferences: 1, conflictingEntries: 0 });
+  });
+
   it('only includes a valid build ID and known address categories in counts', async () => {
     const { manifest } = await fixture();
     manifest.exporterBuild = 'b01d12345678';

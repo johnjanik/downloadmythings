@@ -195,6 +195,21 @@ var openAIAssets = (function () {
 
     const nativeId = (value) => typeof value === 'string' && /^(?:file[-_]|libfile_)[\w-]+$/.test(value);
     const shortId = (value) => typeof value === 'string' && /^[a-f0-9]{15}$/i.test(value);
+    const pointerId = (value) => /^(?:sediment|file-service):\/\/([\w-]+)(?:[?#].*)?$/.exec(text(value))?.[1];
+    function descriptorIds(file) {
+      return [text(file.file_id), text(file.fileId), pointerId(file.asset_pointer), pointerId(file.pointer),
+        text(file.id), text(file.library_file_id), text(file.library_id)];
+    }
+    function fileTargets(ids) {
+      // A file and its Library ID can describe one object.
+      const native = ids.filter(nativeId);
+      const stored = native.filter((id) => !id.startsWith('libfile_'));
+      return stored.length ? stored : native;
+    }
+    function fileReference(file) {
+      return file && (file.file_id || file.fileId || file.library_file_id || file.library_id ||
+        file.asset_pointer || pointerId(file.pointer) || nativeId(file.id) || file.sandbox_path);
+    }
     function rememberAlias(alias, id) {
       if (!shortId(alias) || !nativeId(id)) return;
       // Keep ambiguous aliases unresolved. These associations are valid
@@ -203,13 +218,15 @@ var openAIAssets = (function () {
     }
     function stored(file, kind, context) {
       if (!file) return;
-      const pointer = /^(?:sediment|file-service):\/\/([\w-]+)(?:[?#].*)?$/.exec(text(file.asset_pointer) || text(file.pointer));
       const libraryId = text(file.library_file_id) || text(file.library_id);
       // Some references carry a short citation or widget ID together with
       // a real file pointer. Prefer the latter. Never invent an ID prefix.
-      const ids = [text(file.file_id), text(file.fileId), pointer?.[1], text(file.id), libraryId];
-      const id = ids.find(nativeId) || ids.find(Boolean);
-      for (const alias of ids) rememberAlias(alias, id);
+      const ids = descriptorIds(file);
+      const targets = fileTargets(ids);
+      const id = targets[0] || ids.find(Boolean);
+      for (const alias of ids.filter(shortId)) {
+        for (const target of targets) rememberAlias(alias, target);
+      }
       const extracted = text(file.extracted_text) || text(file.extracted_content);
       let path = text(file.sandbox_path);
       let name = text(file.name) || text(file.file_name) || text(file.filename) || text(file.fileName);
@@ -247,20 +264,30 @@ var openAIAssets = (function () {
       for (const file of array(item.metadata?.content_references)) {
         // A nested file descriptor may be the only place with a usable
         // ID. Keep the outer path and title for that same reference.
-        const descriptor = [file?.data, file?.file, file?.data?.file].find((candidate) =>
-          nativeId(candidate?.file_id) || nativeId(candidate?.fileId) || nativeId(candidate?.id) ||
-          nativeId(candidate?.library_file_id) || /^(?:sediment|file-service):\/\//.test(text(candidate?.asset_pointer)));
-        if (descriptor && !nativeId(file.file_id) && !file.asset_pointer && !file.library_file_id) {
-          rememberAlias(file.file_id, stored({ ...file, ...descriptor }, kind, context));
-          continue;
+        if (!file) continue;
+        const nested = [file.data, file.file, file.data?.file].filter(fileReference);
+        if (nested.length) {
+          const ids = [file, ...nested].map(descriptorIds);
+          const targets = new Set(ids.flatMap(fileTargets));
+          for (const alias of ids.flat().filter(shortId)) {
+            for (const id of targets) rememberAlias(alias, id);
+          }
+          // Never assign the outer filename or sandbox path to one of
+          // several competing files, even when they share a citation.
+          if (targets.size === 1) {
+            const [id] = targets;
+            const descriptor = nested.reduce((outer, inner) => ({ ...outer, ...inner }), file);
+            stored({ ...descriptor, file_id: id }, kind, context);
+            continue;
+          }
         }
-        if (file?.file_id || file?.library_file_id || file?.asset_pointer || file?.sandbox_path) stored(file, kind, context);
-        if (file?.data?.file_id) stored(file.data, kind, context);
+        if (fileReference(file)) stored(file, kind, context);
+        for (const part of nested) stored(part, kind, context);
       }
       const parts = array(item.content?.parts || item.content);
       for (const part of [...parts, item.content]) {
-        if (part?.asset_pointer || part?.file_id || part?.pointer || part?.library_file_id) stored(part, kind, context);
-        if (part?.audio_asset_pointer?.asset_pointer) stored(part.audio_asset_pointer, kind, context);
+        if (fileReference(part)) stored(part, kind, context);
+        if (fileReference(part?.audio_asset_pointer)) stored(part.audio_asset_pointer, kind, context);
       }
     }
 
@@ -331,9 +358,12 @@ var openAIAssets = (function () {
         const path = text(change?.path);
         const type = change?.kind?.type;
         if (!path || !['add', 'update', 'delete'].includes(type) || typeof change.diff !== 'string') continue;
-        const name = /^(?:[a-z]:)?[\\/]/i.test(path) ? path.split(/[\\/]/).pop() : path;
-        files.push({ kind: 'diff', name: 'Changes.json', content: JSON.stringify({ path: name, type, diff: change.diff }, null, 2),
-          change: { path, type, diff: change.diff, move: text(change.kind.move_path) } });
+        const display = (value) => /^(?:[a-z]:)?[\\/]/i.test(value) ? value.split(/[\\/]/).pop() : value;
+        const move = text(change.kind.movePath) || text(change.kind.move_path);
+        const stored = { path: display(path), type, diff: change.diff };
+        if (move) stored.move = display(move);
+        files.push({ kind: 'diff', name: 'Changes.json', content: JSON.stringify(stored, null, 2),
+          change: { path, type, diff: change.diff, move } });
       }
     }
     const diff = text(item.unified_diff) || text(item.diff) || text(item.output_diff?.diff) || text(item.output_diff);
@@ -354,7 +384,6 @@ var openAIAssets = (function () {
         files.push({ kind: 'diff', name: 'Changes.patch', content: message.text.slice('apply_patch\n'.length) });
       }
     }
-    if (options.includeCode) openAICodeFiles(files);
   }
 
   return { collect, codexFiles, codexChanges, embeddedImages };

@@ -49,12 +49,15 @@ async function openAIFile(row, options, client) {
     const lines = Object.entries(metadata).filter(([, value]) => value).map(([key, value]) => key + ': ' + JSON.stringify(value));
     rendered.content = ['---', ...lines, '---', '', rendered.content].join('\n');
   }
-  return { ...rendered, base: openAIFileBase(record.title), record, files: files.filter((file) => {
+  const selected = files.filter((file) => {
     if (file.kind === 'upload') return options.includeAttachments !== false;
     if (file.kind === 'code') return options.includeSnippets !== false;
     if (file.kind === 'source' || file.kind === 'diff') return options.includeCode !== false;
     return options.extractArtifacts !== false;
-  }) };
+  });
+  // Derive source after filtering so patch indexes refer to the saved list.
+  if (options.includeFiles && options.includeCode && row.source !== 'chatgpt') openAICodeFiles(selected);
+  return { ...rendered, base: openAIFileBase(record.title), record, files: selected };
 }
 
 // Allocate both directories and filenames from the same case-insensitive
@@ -136,6 +139,7 @@ function openAIPaths(options) {
 async function readOpenAIAsset(row, file, client) {
   if (row.source === 'folder') return { content: new Uint8Array(await file.input.arrayBuffer()), source: 'folder' };
   if (file.content !== undefined) return file;
+  if (file.lastKnownContent !== undefined) return { content: file.lastKnownContent, source: 'inline', fidelity: 'incomplete' };
   if (file.encoded) {
     const raw = atob(file.encoded);
     const content = new Uint8Array(raw.length);
@@ -143,7 +147,7 @@ async function readOpenAIAsset(row, file, client) {
     return { content };
   }
   if (file.kind === 'canvas') throw new Error(t('Could not reconstruct this Canvas document.'));
-  if (file.kind === 'source') throw new Error(t('Only an edit was available. See the saved patch.'));
+  if (file.kind === 'source') throw new Error(t('No complete source or saved patch was available.'));
   if (row.read) {
     if (row.readAsset) return row.readAsset(file);
     throw new Error(t('File not found in the selected export.'));
@@ -212,7 +216,7 @@ async function collectOpenAIBackup(rows, options, client, { signal, report, warn
       const skipped = !!stopped;
       if (!error.cloudOnly && [401, 429].includes(error.status)) stopped = error;
       manifest.failures.push({ source: row.source, id: row.id, title: row.title, message: error.message,
-        stage: skipped ? 'not-requested' : 'detail', status: error.status });
+        stage: skipped ? 'not-requested' : 'detail', cloudStage: error.cloudStage, status: error.status });
       continue;
     }
     if (signal.aborted) return null;
@@ -248,13 +252,27 @@ async function collectOpenAIBackup(rows, options, client, { signal, report, warn
       const entry = { kind: file.kind, name: file.name || listed?.title || file.id || 'File',
         path: null, bytes: 0, sha256: null, fidelity: 'missing' };
       saved.files.push(entry);
+      // A patch is a real ZIP member. A source described by edits alone is
+      // only an index entry and must never acquire an invented path or hash.
+      if (file.kind === 'source' && file.patchIndexes?.length) {
+        const patches = file.patchIndexes.map((i) => saved.files[i]);
+        if (patches.every((patch) => patch?.kind === 'diff' && patch.path)) {
+          entry.patchPaths = patches.map((patch) => patch.path);
+          if (file.content === undefined && file.lastKnownContent === undefined) {
+            entry.fidelity = 'patch-only';
+            entry.source = 'inline';
+            manifest.files.patchOnly = (manifest.files.patchOnly || 0) + 1;
+            continue;
+          }
+        }
+      }
       if (id && downloaded.has(id)) {
         reuse(entry, downloaded.get(id));
         continue;
       }
       let result;
       try {
-        if (stopped && !row.read && file.content === undefined && !file.encoded) throw stopped;
+        if (stopped && !row.read && file.content === undefined && file.lastKnownContent === undefined && !file.encoded) throw stopped;
         result = await readOpenAIAsset(row, listed ? { ...file, id, libraryId: listed.libraryId,
           sizeBytes: listed.sizeBytes ?? file.sizeBytes,
           conversationId: file.conversationId || listed.conversationId } : file, client);
@@ -280,7 +298,8 @@ async function collectOpenAIBackup(rows, options, client, { signal, report, warn
       entry.name = file.name || result.name || entry.name;
       entry.fidelity = result.fidelity || file.fidelity || 'original';
       const extracted = entry.fidelity === 'extracted-text';
-      const title = extracted ? entry.name + '.txt' : entry.name;
+      const title = extracted ? entry.name + '.txt'
+        : file.lastKnownContent !== undefined ? entry.name + '.last-known.txt' : entry.name;
       entry.path = paths.asset(location, row, file, title, result.mime || file.mime);
       entry.bytes = contentByteLength(result.content);
       entry.sha256 = await sha256Hex(result.content);
@@ -312,7 +331,7 @@ async function collectOpenAIBackup(rows, options, client, { signal, report, warn
   }
   if (signal.aborted) return null;
   for (const saved of records) {
-    manifest.files.missing += saved.files.filter((entry) => !entry.path).length;
+    manifest.files.missing += saved.files.filter((entry) => !entry.path && entry.fidelity !== 'patch-only').length;
     if (saved.source === 'file') {
       const entry = saved.files[0];
       saved.path = entry?.path;

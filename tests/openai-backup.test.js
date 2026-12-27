@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import api from '../src/lib/openai-api.js';
 import exporting from '../src/lib/openai-export.js';
+import verify from '../src/lib/openai-verify.js';
 import offline from '../src/lib/openai-files.js';
 import inputs from './openai-fixtures.js';
 
@@ -337,11 +338,57 @@ describe('Codex projects, source and document files', () => {
     expect(await zip.file(/files\/lib\/math.c$/)[0].async('string')).toBe('int count = 3;\n');
     expect(zip.file(/\.patch$/)).toHaveLength(3);
     expect(zip.file(/unknown\.md/)).toHaveLength(0);
-    expect(manifest.files.missing).toBe(1);
+    expect(manifest.files).toMatchObject({ patchOnly: 1, missing: 0, incomplete: 0 });
+    const saved = manifest.saved[0];
+    const index = JSON.parse(await zip.file(saved.fileIndex).async('string'));
+    expect(index).toEqual(saved.files);
+    const edit = index.find((entry) => entry.name === 'unknown.md');
+    expect(edit).toMatchObject({ fidelity: 'patch-only', path: null, bytes: 0, sha256: null });
+    expect(edit.patchPaths).toHaveLength(1);
+    expect(await zip.file(edit.patchPaths[0]).async('string')).toContain('+partial');
+    expect(exporting.openAIRetryRows([row], manifest).matches).toEqual([]);
+    expect(verify.inventory(manifest).summary).toMatchObject({ patchOnly: 1, missingReferences: 0, conflictingEntries: 0 });
     expect(manifest.counts.reconstructed).toBe(2);
     expect(Object.keys(zip.files).join()).not.toContain('../');
     const plain = await exporting.openAIFile(row, { ...settings, includeCode: false }, null);
     expect(plain.files).toEqual([]);
+  });
+
+  it('keeps ordered patch links after filtering and labels an older version when an edit fails', async () => {
+    const changes = [
+      { path: '/secret-data/start.c', kind: { type: 'add' }, diff: 'int x;\n' },
+      { path: '/secret-data/start.c', kind: { type: 'update', movePath: '/secret-data/end.c' },
+        diff: '@@ -1 +1 @@\n-int y;\n+int z;\n' },
+      { path: 'src/main.py', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-1\n+2\n' },
+      { path: 'src/main.py', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-2\n+3\n' }
+    ];
+    const row = { source: 'codex', id: 'task_one', title: 'App', cached: { turns: [{ output_items: [
+      { type: 'userMessage', content: [{ type: 'text', text: 'Edit' }], attachments: [{ file_id: 'file_skip' }] },
+      { type: 'fileChange', status: 'completed', changes }
+    ] }] } };
+    const { zip, manifest } = await backup([row], null, { includeAttachments: false, flattenArtifacts: true });
+    const files = manifest.saved[0].files;
+    expect(manifest.files).toEqual({ saved: 5, missing: 0, incomplete: 1, patchOnly: 1 });
+    expect(manifest.counts).toMatchObject({ originals: 0, reconstructed: 0, inline: 4 });
+    expect(files[4]).toMatchObject({ name: 'end.c', fidelity: 'incomplete', patchPaths: [files[0].path, files[1].path] });
+    expect(files[4].path).toMatch(/end\.c\.last-known\.txt$/);
+    expect(await zip.file(files[4].path).async('string')).toBe('int x;\n');
+    expect(zip.file(/end\.c$/)).toHaveLength(0);
+    expect(JSON.parse(await zip.file(files[1].path).async('string'))).toEqual({
+      path: 'start.c', move: 'end.c', type: 'update', diff: changes[1].diff
+    });
+    expect(files[5]).toMatchObject({ name: 'main.py', fidelity: 'patch-only', patchPaths: [files[2].path, files[3].path] });
+    expect(verify.inventory(manifest).summary).toMatchObject({ incomplete: 1, patchOnly: 1, conflictingEntries: 0 });
+  });
+
+  it('reports the failed thread stage and still exports the next session', async () => {
+    const client = await webClient(({ pathname }) => pathname.includes('/broken/') ? json({}, 400) :
+      json({ data: [{ id: 'turn', items: [{ type: 'agentMessage', text: 'Saved' }] }] }));
+    const rows = ['broken', 'working'].map((id) => ({ id, source: 'codex', title: id, cloudThread: true }));
+    const { manifest } = await backup(rows, client);
+    expect(manifest.failures[0]).toMatchObject({ stage: 'detail', cloudStage: 'items', status: 400 });
+    expect(manifest.counts.codex).toBe(1);
+    expect(exporting.openAIRetryRows(rows, manifest).matches).toEqual([rows[0]]);
   });
 
   it('uses the selected local project folder and preserves arbitrary file types and nested paths offline', async () => {

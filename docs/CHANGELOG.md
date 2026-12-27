@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.3] - 2026-12-27
+
+- When Codex Cloud rejects a full turn page, the exporter can read turn metadata and items separately. If no turns were readable, it tries the thread's item history. A partial export keeps the available messages and identifies the failed step.
+- Codex source reconstruction checks numbered edits, repeated lines, line endings and moves. A failed edit preserves the last known copy under a separate name. Files available only as patches have their own count and links in `artifacts.json`.
+- ChatGPT file discovery recognizes more nested file pointers. Refused Library downloads can try another approved route with matching IDs. The ZIP checker flags same-name Library files for local review when a sandbox download failed.
+
 ## [0.6.2] - 2026-12-27
 
 - Read active and archived threads directly from Codex Cloud with optional site access. The environment picker and dashboard stay on chatgpt.com. Exports preserve chronological order and can retrieve items separately for turns that contain only metadata.

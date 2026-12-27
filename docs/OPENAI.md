@@ -31,7 +31,7 @@ When Codex lists return no tasks, the other sources can still have many results.
 
 **Codex cloud → Load history** checks the task dashboard and personal and workspace Cloud environment lists on chatgpt.com. **Include Codex Cloud threads** adds active and archived threads from `codex-cloud-backend.chatgpt.com`. It requests optional permission for that host and uses the same signed-in ChatGPT workspace. Turning the option off clears the selection and skips thread requests, including during workspace comparisons. You can still export dashboard tasks and environments. Regular ChatGPT history and local imports do not request this permission.
 
-The exporter follows page cursors, retrieves separately listed turn items when needed and puts turns in chronological order. It reports Cloud and ChatGPT failures separately. Thread turns that were read successfully remain in the export if a later page fails. A Cloud access error leaves the actual number of available threads unknown.
+The exporter follows page cursors and puts turns in chronological order. If Codex Cloud rejects a full page even after smaller requests, the exporter requests turn metadata and retrieves each turn's items separately. If those requests are also rejected before any turns are read, it tries the thread's item history. A failure after a partial read preserves the available messages with a warning. A failed thread entry in the manifest identifies the request under `cloudStage` as `turns` or `items`.
 
 An environment entry records its name and ID. It can group tasks when the API provides a matching identifier. Completed file changes can produce reconstructed source. To back up the original working tree on your computer, use **Local Codex** and select its project folder. A retry selection from an older manifest only matches entries in that manifest. Use **Codex cloud** separately to download newly discovered tasks.
 
@@ -57,7 +57,7 @@ After installing a new build, reload the extension and open a fresh export tab. 
 2. Choose **All web data → Load history**. Choose **Select from previous manifest…** and open the root `manifest.json` from the last ZIP. On the same page immediately after an export you can use **Select incomplete items**.
 3. Review the selection and file settings, then click **Download selected**. This creates a separate backup of matching items, including their files. Keep the earlier ZIP.
 
-The selection is local. The exporter matches source and ID against the current list. It ignores URLs and paths in the manifest. It selects failures and items with warnings, missing files, incomplete reconstructions or extracted text. An older manifest cannot select tasks it never listed. Use a fresh **Export everything** to include newly discovered items.
+The selection is local. The exporter matches source and ID against the current list. It ignores URLs and paths in the manifest. It selects failures and items with warnings, missing files, incomplete reconstructions or extracted text. Earlier versions counted edits without complete source as missing files, so their sessions are selected for retry as well. From 0.6.3 onward, a saved patch alone does not trigger a retry. An older manifest cannot select tasks it never listed. Use a fresh **Export everything** to include newly discovered items.
 
 A `lookup` error means the service did not provide a usable file link. A `content` error concerns the file transfer, and `validation` means the response failed a file check. `not-requested` means an earlier session failure or rate limit prevented a request. A 403 indicates refusal and a 404 can indicate an expired or unavailable file. The extension cannot restore deleted files or content the service no longer returns. Never paste credentials into the extension.
 
@@ -93,6 +93,8 @@ On macOS, press Command+Shift+G in the picker and enter the path. On Linux, Ctrl
 
 Cloud tasks and local logs can contain only patches. The exporter saves these and can reconstruct complete file additions and supported edits with an exact base. A partial change to a pre-existing file cannot provide the full source. A cloud environment listing does not provide a repository checkout.
 
+Open the session's `artifacts.json` and find the source filename. For unresolved edits, `patchPaths` lists the saved changes in order, relative to the root of the ZIP parts. A patch may cover several files. If the exporter has an earlier version but cannot apply a subsequent change, it puts that version in a separate `.last-known.txt` file. Check the patches against your project before using the earlier copy.
+
 ## Choose what to keep
 
 - **Markdown** and **Plain text** follow the selected branch when available. Optional YAML front matter adds metadata to Markdown. **JSON** preserves visible ChatGPT branches and available Codex attempts with parent links. The exporter excludes system and developer messages, private reasoning and encrypted data.
@@ -106,11 +108,14 @@ A single transcript without accompanying files can download directly. Combined b
 
 Each saved file entry records its archive path, byte count and SHA-256 hash. Repeated references to a stored web file share one copy. The root manifest counts original bytes once. It counts snippets separately from files. A saved chat can have missing attachments, so check both the item and file totals.
 
+After checking all parts, expand **Show affected files on this device**. For a missing sandbox reference, the checker lists verified Library files with the same filename when available. They can have different contents, so the missing reference remains in the total. The counts-only report excludes filenames and paths.
+
 | Fidelity | Meaning |
 | --- | --- |
 | `original` | Available source bytes or inline content. The `source` field and separate original and inline counts distinguish them. |
 | `snippet` | A code block or visible script extracted from a message. |
 | `reconstructed` | A document or source file rebuilt from available edits. Later changes outside the recorded edits may be absent. |
+| `patch-only` | Only the recorded edits are available. The source entry points to the patches and has no file path or checksum of its own. The manifest counts these entries under `files.patchOnly` when present. |
 | `incomplete` | The last complete version was saved because a later edit could not be applied reliably. |
 | `extracted-text` | Only extracted attachment text was available. A separate `.txt` extension identifies it. |
 | `missing` | No usable copy was available. The entry gives the reason. |

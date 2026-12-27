@@ -232,6 +232,94 @@ describe('complete web exports', () => {
     }
   });
 
+  it('retries a rejected Cloud turn page as metadata at the same cursor and reads the original items', async () => {
+    const calls = mock(() => json({}, 404), ({ pathname, searchParams: q }) => {
+      if (pathname.endsWith('/items')) {
+        if (q.get('turnId') !== 'earlier' || q.get('sortDirection') !== 'asc') return json({}, 404);
+        return json({ data: [{ turnId: 'earlier', item: { id: 'change', type: 'fileChange' } }] });
+      }
+      if (!q.has('cursor')) return json({ data: [{ id: 'latest', items: [{ type: 'agentMessage' }] }], nextCursor: '+/=' });
+      if (q.get('cursor') !== '+/=' || q.get('sortDirection') !== 'desc') return json({}, 404);
+      if (q.get('itemsView') === 'full') return json({ detail: 'private' }, 400);
+      return json({ data: [{ id: 'earlier', startedAt: 123, items: [] }] });
+    });
+    const client = await createOpenAIClient(new AbortController().signal, { cloudThreads: true });
+    const detail = await client.detail({ source: 'codex', cloudThread: true, id: 't' });
+    expect(detail.historyWarning).toBeUndefined();
+    expect(detail.turns).toMatchObject([
+      { id: 'earlier', created_at: 123, output_items: [{ id: 'change' }] },
+      { id: 'latest', output_items: [{ type: 'agentMessage' }] }
+    ]);
+    expect(calls.at(-2).url.searchParams.get('itemsView')).toBe('notLoaded');
+  });
+
+  it('recovers a refused Cloud turn list from the chronological item stream across pages', async () => {
+    const calls = mock(() => json({}, 404), ({ pathname, searchParams: q }) => {
+      if (pathname.endsWith('/turns')) return json({ detail: 'private' }, 400);
+      if (pathname !== '/v2/threads/t/items' || q.has('turnId') || q.get('sortDirection') !== 'asc') return json({}, 404);
+      const entry = (turnId, id) => ({ turnId, item: { id, type: 'agentMessage' } });
+      return q.get('cursor') === 'next'
+        ? json({ data: [entry('first', 'a'), entry('first', 'b'), entry('last', 'a')] })
+        : json({ data: [entry('first', 'a')], nextCursor: 'next' });
+    });
+    const client = await createOpenAIClient(new AbortController().signal, { cloudThreads: true });
+    const detail = await client.detail({ source: 'codex', cloudThread: true, id: 't' });
+    expect(detail.historyWarning).toBeUndefined();
+    expect(detail.turns).toMatchObject([
+      { id: 'first', output_items: [{ id: 'a' }, { id: 'b' }] }, { id: 'last', output_items: [{ id: 'a' }] }
+    ]);
+    expect(calls.slice(1).every(({ url, init }) => url.origin === cloudOrigin && init.method === 'GET' &&
+      init.credentials === 'omit' && init.headers['ChatGPT-Account-Id'] === 'workspace')).toBe(true);
+  });
+
+  it('preserves earlier pages of a partly readable turn and reports only the stage and sanitized error', async () => {
+    const calls = mock(() => json({}, 404), ({ pathname, searchParams: q }) => {
+      if (pathname.endsWith('/turns')) return json({ data: [{ id: 'last', items: [] }, { id: 'first', itemsView: 'summary' }] });
+      if (q.has('cursor')) return json({ detail: 'private' }, 400);
+      return json({ data: [{ turnId: 'first', item: { id: 'a' } }], nextCursor: 'private' });
+    });
+    const client = await createOpenAIClient(new AbortController().signal, { cloudThreads: true });
+    const detail = await client.detail({ source: 'codex', cloudThread: true, id: 't' });
+    expect(detail.turns).toMatchObject([{ id: 'first', output_items: [{ id: 'a' }] }, { id: 'last' }]);
+    expect(detail.historyWarning).toMatch(/400.*items/);
+    expect(detail.historyWarning).not.toMatch(/private|fake-token/);
+    expect(calls.slice(2).every(({ url }) => url.searchParams.get('turnId') === 'first')).toBe(true);
+  });
+
+  it.each([401, 403, 429])('does not try another Cloud route after HTTP %s', async (status) => {
+    const calls = mock(() => json({}, 404), () => new Response('private', { status, headers: { 'Retry-After': '300' } }));
+    const client = await createOpenAIClient(new AbortController().signal, { cloudThreads: true });
+    await expect(client.detail({ source: 'codex', cloudThread: true, id: 't' })).rejects.toMatchObject({
+      status, cloudStage: 'turns', message: expect.not.stringMatching(/private|fake-token/)
+    });
+    expect(calls.filter(({ url }) => url.origin === cloudOrigin)).toHaveLength(1);
+  });
+
+  it('reports a failed Cloud item fallback without leaking its response or looping', async () => {
+    const calls = mock(() => json({}, 404), () => json({ detail: 'private' }, 400));
+    const client = await createOpenAIClient(new AbortController().signal, { cloudThreads: true });
+    await expect(client.detail({ source: 'codex', cloudThread: true, id: 't' })).rejects.toMatchObject({
+      status: 400, cloudStage: 'items', message: 'Codex Cloud returned HTTP 400.'
+    });
+    expect(calls.length).toBeLessThanOrEqual(8);
+  });
+
+  it('does not accept mismatched items or count empty recovery streams as saved threads', async () => {
+    mock(() => json({}, 404), ({ pathname }) => {
+      if (pathname === '/v2/threads/refused/turns') return json({}, 400);
+      if (pathname === '/v2/threads/refused/items') return json({ data: [] });
+      if (pathname.endsWith('/turns')) return json({ data: [{ id: 'first', itemsView: 'notLoaded' }] });
+      return json({ data: [{ turnId: 'other', item: { id: 'a' } }] });
+    });
+    const client = await createOpenAIClient(new AbortController().signal, { cloudThreads: true });
+    await expect(client.detail({ source: 'codex', cloudThread: true, id: 'refused' })).rejects.toMatchObject({
+      status: 400, cloudStage: 'turns'
+    });
+    await expect(client.detail({ source: 'codex', cloudThread: true, id: 't' })).rejects.toMatchObject({
+      cloudStage: 'items', message: 'Unrecognized history response.'
+    });
+  });
+
   it('keeps Cloud access errors separate from ChatGPT errors and never accepts the Cloud origin as a file URL', async () => {
     const calls = mock(({ pathname }) => pathname.includes('/files/download/')
       ? json({ download_url: cloudOrigin + '/v1/threads' }) : json({ items: [] }),
@@ -604,6 +692,39 @@ describe('complete web exports', () => {
     expect(calls.some(({ url }) => url.pathname.endsWith('/libfile_other/download'))).toBe(false);
     named = false;
     await expect(client.download(request)).rejects.toMatchObject({ stage: 'content' });
+  });
+
+  it('uses a matching Library ID from a refused viewer for a chat upload without a listing', async () => {
+    const calls = mock(({ pathname }) => {
+      if (pathname.endsWith('/libfile_one/download')) {
+        return new Response('let x;', { headers: { 'content-disposition': 'attachment; filename="file.js"' } });
+      }
+      if (pathname.endsWith('/project-content')) return json({}, 415);
+      return json({ download_url: '/api/library/files/libfile_one/project-content?file_id=file_js' });
+    });
+    const client = await createOpenAIClient(new AbortController().signal);
+    await expect(client.download({ id: 'file_other', name: 'file.js' })).rejects.toMatchObject({ addressCategory: 'library-id-mismatch' });
+    const saved = await client.download({ id: 'file_js', name: 'file.js', sizeBytes: 6 });
+    expect(new TextDecoder().decode(saved.content)).toBe('let x;');
+    expect(calls.filter(({ url }) => url.pathname.endsWith('/libfile_one/download'))).toHaveLength(1);
+    expect(calls.filter(({ url }) => url.pathname.endsWith('/project-content'))).toHaveLength(1);
+  });
+
+  it('requires a paired ID and independent byte count to try Library project content after refusal', async () => {
+    const calls = mock(({ pathname, searchParams }) => {
+      if (pathname.endsWith('/libfile_one/project-content') && searchParams.get('file_id') === 'file_js') {
+        return new Response('let x;', { headers: { 'content-disposition': 'attachment; filename="file.js"' } });
+      }
+      return json({}, 415);
+    });
+    const client = await createOpenAIClient(new AbortController().signal);
+    const file = { id: 'file_js', libraryId: 'libfile_one', name: 'file.js' };
+    await expect(client.download(file)).rejects.toMatchObject({ status: 415 });
+    expect(calls.some(({ url }) => url.pathname.endsWith('/project-content'))).toBe(false);
+    await expect(client.download({ ...file, sizeBytes: 7 })).rejects.toMatchObject({ stage: 'validation' });
+    const saved = await client.download({ ...file, sizeBytes: 6 });
+    expect(saved.source).toBe('library');
+    expect(new TextDecoder().decode(saved.content)).toBe('let x;');
   });
 
   it('rejects a converted inline preview and only tries it with an independent original byte count', async () => {

@@ -27,21 +27,39 @@ var openAIVerify = (function () {
     }
     const originals = new Map();
     const files = new Map();
-    const missing = [];
+    const missing = [], edits = [];
     const rows = new Set();
     const paths = new Set();
     const errors = new Map();
     const addressCategories = new Map();
     const types = Object.fromEntries(groups.map((type) => [type, {
-      listed: 0, bytes: 0, distinctHashes: 0, missingReferences: 0, snippets: 0
+      listed: 0, bytes: 0, distinctHashes: 0, missingReferences: 0, patchOnly: 0, snippets: 0
     }]));
     const conflicts = new Set();
+    let patchOnly = 0, invalidLinks = 0, legacyEdits = 0;
     for (const row of [...manifest.saved, ...manifest.failures]) {
+      const patches = new Set((row.files || []).filter((file) => file.kind === 'diff' &&
+        file.source === 'inline' && file.fidelity === 'original' && file.path).map((file) => file.path));
       for (const file of row.files || []) {
         const type = types[typeOf(file.path || file.name)];
+        if (file.fidelity === 'patch-only' || file.patchPaths !== undefined) {
+          const valid = ['codex', 'local'].includes(row.source) && file.kind === 'source' &&
+            file.source === 'inline' && Array.isArray(file.patchPaths) && file.patchPaths.length &&
+            file.patchPaths.every((path) => patches.has(path));
+          if (valid && file.fidelity === 'patch-only' && !file.path && !file.sha256 && file.bytes === 0) {
+            type.patchOnly++;
+            patchOnly++;
+            edits.push(file);
+            continue;
+          }
+          if (!valid || file.fidelity === 'patch-only') invalidLinks++;
+        }
         if (!file.path || file.fidelity === 'missing') {
           missing.push(file);
           type.missingReferences++;
+          // Older manifests have no per-file patch links. Keep their original totals.
+          if (file.kind === 'source' && file.stage === 'file' && !file.status && patches.size &&
+              file.message === 'Only an edit was available. See the saved patch.') legacyEdits++;
           const stage = ['content', 'lookup', 'validation', 'not-requested'].includes(file.stage) ? file.stage : 'other';
           const reason = Number.isInteger(file.status) && file.status >= 100 && file.status <= 599 ? stage + ' HTTP ' + file.status
             : file.addressCategory || file.message === 'Unsupported file download address.' ? 'Unsupported file download address' : stage;
@@ -87,7 +105,7 @@ var openAIVerify = (function () {
         ? manifest.exporterBuild : null,
       parts: workspace ? 0 : manifest.parts.length,
       requested: Number.isSafeInteger(manifest.requested) ? manifest.requested : null, saved: manifest.saved.length,
-      failed: manifest.failures.length, missingReferences: missing.length, errors: Object.fromEntries(errors),
+      failed: manifest.failures.length, missingReferences: missing.length, patchOnly, legacyEdits, errors: Object.fromEntries(errors),
       addressCategories: Object.fromEntries(addressCategories),
       warnings: (Array.isArray(manifest.warnings) ? manifest.warnings.length : 0) + manifest.saved.filter((row) => row.warnings?.length).length,
       originals: originals.size, distinctHashes: distinct(originalFiles),
@@ -95,13 +113,13 @@ var openAIVerify = (function () {
       chats: count('chatgpt'), chatgptProjects: count('project'), codexEnvironments: count('environment'),
       codexTasks: count('codex'), localSessions: count('local'), localProjects: count('folder'),
       incomplete: [...files.values()].filter((f) => ['extracted-text', 'incomplete'].includes(f.fidelity)).length,
-      conflictingEntries: conflicts.size
+      conflictingEntries: conflicts.size + invalidLinks
     };
-    if (summary.missingReferences !== manifest.files.missing ||
+    if (summary.missingReferences !== manifest.files.missing || patchOnly !== (manifest.files.patchOnly ?? 0) ||
         (manifest.counts && (summary.originals !== manifest.counts.originals || summary.originalBytes !== manifest.counts.originalBytes))) {
       summary.conflictingEntries++;
     }
-    return { manifest, summary, originals, files, paths, missing, rows, conflicts };
+    return { manifest, summary, originals, files, paths, missing, edits, rows, conflicts };
   }
 
   // Limit each inflated entry, including when a corrupt archive understates
@@ -206,10 +224,22 @@ var openAIVerify = (function () {
         } else if (typeOf(path) === 'ZIP') unreadableNested++;
       }
     }
-    summary.zip = { selectedParts: parts.length, missingOrRenamedParts: absent.length,
+    // A sandbox link can expire while a similarly named Library file
+    // survives. Show verified candidates for inspection, never substitute.
+    const library = new Map();
+    for (const file of verified.values()) {
+      if (file.kind !== 'library' || typeof file.name !== 'string' || !file.name) continue;
+      if (!library.has(file.name)) library.set(file.name, []);
+      library.get(file.name).push(file.path);
+    }
+    const candidates = new Map();
+    for (const file of result.missing) {
+      if (file.kind === 'sandbox' && library.has(file.name)) candidates.set(file, library.get(file.name));
+    }
+    summary.zip = { selectedParts: parts.length, missingOrRenamedParts: absent.length, sameNameReferences: candidates.size,
       verifiedOriginals: verified.size, verifiedBytes: [...verified.values()].reduce((sum, file) => sum + file.bytes, 0),
       issues: issues.length, unreadableNested, extraParts: Math.max(0, parts.length - manifest.parts.length) };
-    return { ...result, verified, issues };
+    return { ...result, verified, issues, candidates };
   }
 
   // Count independent stored copies once each, even when the same file
@@ -295,7 +325,7 @@ var openAIVerify = (function () {
     const count = (source) => absent.filter((row) => row.source === source).length;
     return { issues, missing: live.missing, summary: {
       availableOriginals: live.originals.size, matchedOriginals: matched, types,
-      missingReferences: live.summary.missingReferences, errors: live.summary.errors,
+      missingReferences: live.summary.missingReferences, patchOnly: live.summary.patchOnly, errors: live.summary.errors,
       addressCategories: live.summary.addressCategories,
       tasks: listed.filter((row) => row.source === 'codex').length,
       environments: listed.filter((row) => row.source === 'environment').length,
