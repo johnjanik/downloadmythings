@@ -7,8 +7,10 @@ function openAIContentPath(pathname) {
 }
 
 // Unlike a signed link, this Library API needs the workspace session.
-// Check the entire relative request, including the only permitted query.
+// Check the entire relative request. Direct downloads have no query.
 function openAILibraryContent(path) {
+  const download = /^\/api\/library\/files\/(libfile_[\w-]{1,128})\/download$/.exec(path);
+  if (download) return { libraryId: download[1] };
   const match = /^\/api\/library\/files\/(libfile_[\w-]{1,128})\/project-content\?file_id=(file[-_][\w-]{1,128})$/.exec(path);
   return match && { libraryId: match[1], id: match[2] };
 }

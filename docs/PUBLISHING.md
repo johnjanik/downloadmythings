@@ -73,6 +73,7 @@ Needs a Chrome Web Store developer account, which has a small one-time registrat
 | --- | --- |
 | Host access to `https://claude.ai/*` | Reads the user's own conversations, projects and files from their signed-in session so they can be saved to disk, and moves or deletes chats when the user confirms it |
 | Optional host access to `https://chatgpt.com/*` | Reads signed-in ChatGPT and Codex cloud history on request. File import works offline |
+| Optional host access to `https://codex-cloud-backend.chatgpt.com/*` | Reads Codex Cloud threads, turns and items when included in a web export or comparison |
 | `storage` | Stores settings, export history, the backup schedule, the user's folders and, if the user switches it on, a local search index |
 | `tabs` | Reads the address of the current tab to show the conversation or project open there, and opens the extension's own pages for long exports and scheduled backups |
 | `scripting` | Adds the download button to claude.ai tabs that were open before the extension was installed or updated |

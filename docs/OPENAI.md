@@ -6,7 +6,7 @@
 
 1. Sign in to [chatgpt.com](https://chatgpt.com/) in the same browser profile, select your workspace and leave that tab open. The exporter can use it to retry refused file downloads.
 2. Choose **All web data**. Leave **Markdown** selected for readable transcripts or choose **JSON** to include all available visible branches.
-3. For a complete web backup, choose **Export everything**. Allow access to ChatGPT and its file host. This loads a fresh list, includes all available files and requests saved memories. It ignores selection, filters and file exclusions. If the format is set to PDF, this action uses Markdown transcripts.
+3. For a complete web backup, leave **Include Codex Cloud threads** checked and choose **Export everything**. Allow access to ChatGPT, its file host and Codex Cloud when prompted. This loads a fresh list, includes all available files and requests saved memories. It ignores selection, filters and file exclusions. If the format is set to PDF, this action uses Markdown transcripts.
 4. Allow multiple downloads if prompted. Extract all ZIP parts into the same directory. Open `manifest.json` in the last part and check the original file count, byte count, missing references and warnings.
 
 For a custom backup, use **Load history**. Review warnings before you download. Choose an entire project from the project menu, filter by title, item type, date or archive status, or select individual rows. **Download selected** saves checked rows. **Download all matches**, **Download files only** and **Download chats only** apply to all matches, including rows beyond **Show more**. Changing filters clears your selection. Only **Export everything** requests saved memories.
@@ -29,7 +29,9 @@ When Codex lists return no tasks, the other sources can still have many results.
 
 **ChatGPT** and **Codex cloud** can each load just that history. For a single item use **Use open tab**, or paste a private link under **Load one chat or task by link**. Supported paths on chatgpt.com include `/c/<id>`, `/g/<project-or-GPT>/c/<id>` and `/codex/tasks/<id>`. Shared conversation links are unsupported.
 
-**Codex cloud → Load history** checks the task dashboard and also asks ChatGPT for the personal and workspace Cloud environment lists and active and archived threads. Availability of these web endpoints varies. The exporter follows page cursors and reports failed reads independently. Thread turns that were read successfully remain in the export if a later page fails.
+**Codex cloud → Load history** checks the task dashboard and personal and workspace Cloud environment lists on chatgpt.com. **Include Codex Cloud threads** adds active and archived threads from `codex-cloud-backend.chatgpt.com`. It requests optional permission for that host and uses the same signed-in ChatGPT workspace. Turning the option off clears the selection and skips thread requests, including during workspace comparisons. You can still export dashboard tasks and environments. Regular ChatGPT history and local imports do not request this permission.
+
+The exporter follows page cursors, retrieves separately listed turn items when needed and puts turns in chronological order. It reports Cloud and ChatGPT failures separately. Thread turns that were read successfully remain in the export if a later page fails. A Cloud access error leaves the actual number of available threads unknown.
 
 An environment entry records its name and ID. It can group tasks when the API provides a matching identifier. Completed file changes can produce reconstructed source. To back up the original working tree on your computer, use **Local Codex** and select its project folder. A retry selection from an older manifest only matches entries in that manifest. Use **Codex cloud** separately to download newly discovered tasks.
 
@@ -63,7 +65,9 @@ If ChatGPT provides two approved file links, the exporter can try the second whe
 
 Some Library download links require a signed-in request to ChatGPT. The exporter checks the link against the known file and Library IDs and requires a named file response. It tries an alternate Library download lookup when the preview fails. It checks the byte count against the file lookup or Library listing when available.
 
-When a generated file has both a sandbox path and a stored file ID, the exporter can use that ID if the sandbox link fails. It also tries the conversation attachment route and explicit sandbox download when applicable. It keeps separate versions from different messages. A matching filename in another chat or in the Library cannot establish that the bytes are the same.
+When a generated file has both a sandbox path and a stored file ID, the exporter can use that ID if the sandbox link fails. It also tries the conversation attachment route and explicit sandbox download when applicable. For generated images whose storage key contains a sandbox path, it can retry that exact path in the originating message. It keeps separate versions from different messages. A matching filename in another chat or in the Library cannot establish that the bytes are the same.
+
+If a Library link returns HTTP 415, the exporter can request a named download by Library ID. It only tries the inline route when it has an independent size to check. A short reference rejected with HTTP 422 remains missing unless a descriptor supplies a corresponding stored file. Missing files stay visible in the manifest.
 
 ## Import a ChatGPT data export offline
 

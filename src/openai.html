@@ -70,6 +70,7 @@
           <div id="workspaceCheck" hidden>
             <h2>Compare with your current workspace</h2>
             <p>With ChatGPT open and signed in, re-read all available web files to compare their hashes and check listed task and environment IDs. This can use as much data as another export. No archive or local file is uploaded and no second backup is saved.</p>
+            <p class="hint">The Codex Cloud threads option under All web data also applies to this comparison.</p>
             <button id="verifyLive">Compare with ChatGPT</button>
             <div id="liveResult" hidden>
               <p id="liveSummary"></p>
@@ -98,7 +99,10 @@
         <h2 id="webTitle">ChatGPT chats</h2>
         <p>Keep a signed-in chatgpt.com tab open for file downloads. Allow access to ChatGPT and its file host when prompted.</p>
         <p id="allNote" hidden>Export everything loads a fresh list and saves all web chats, Codex tasks, available source, project files, Library files, generated images and saved memories. Add local Codex sessions separately.</p>
-        <p id="cloudNote" hidden>Some cloud tasks only return the current turns. Each transcript flags this when it happens.</p>
+        <div id="cloudNote" hidden>
+          <label><input type="checkbox" id="cloudThreads" checked>Include Codex Cloud threads</label>
+          <p class="hint">This uses your ChatGPT session to read thread lists and messages from codex-cloud-backend.chatgpt.com. Allow access when prompted. You can turn this off and still export dashboard tasks and environments.</p>
+        </div>
         <div class="line">
           <button class="primary" id="load">Load history</button>
           <button id="everything" hidden>Export everything</button>

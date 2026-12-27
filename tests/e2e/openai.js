@@ -11,7 +11,8 @@ module.exports = async function testOpenAI({ context, panel, watch, check, readD
   watch(page, 'ChatGPT & Codex');
   await page.waitForSelector('#load');
   check('the panel opens the ChatGPT and Codex exporter in its own extension tab', page.url().endsWith('/openai.html'));
-  await page.route('https://chatgpt.com/**', async (route) => {
+  const cloudOrigin = 'https://codex-cloud-backend.chatgpt.com';
+  await page.route(/^https:\/\/(?:codex-cloud-backend\.)?chatgpt\.com\//, async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     const headers = {
@@ -69,17 +70,18 @@ module.exports = async function testOpenAI({ context, panel, watch, check, readD
     if (cloudThreads && url.pathname === '/api/codex-cloud/v1/environment-configs') {
       return reply({ data: [{ id: 'config', name: 'Example', setup_script: 'NEVER' }] });
     }
-    if (cloudThreads && url.pathname === '/api/codex-cloud/v1/threads') {
-      return reply({ data: url.searchParams.get('archived') === 'false'
+    if (url.origin === cloudOrigin && url.pathname === '/v1/threads') {
+      return reply({ data: cloudThreads && url.searchParams.get('archived') === 'false'
         ? [{ id: 'thread', name: 'Review', environmentConfigId: 'config' }] : [] });
     }
-    if (cloudThreads && url.pathname === '/api/codex-cloud/v2/threads/thread/turns') {
+    if (cloudThreads && url.origin === cloudOrigin && url.pathname === '/v2/threads/thread/turns') {
       return reply({ data: [{ id: 'turn', items: [
         { type: 'userMessage', content: [{ type: 'text', text: 'Check this' }] },
         { type: 'agentMessage', text: 'Done' }
       ] }] });
     }
-    if (url.pathname.startsWith('/api/codex-cloud/')) return reply({ data: [] });
+    if (url.pathname === '/api/codex-cloud/v1/environment-configs') return reply({ data: [] });
+    if (url.pathname.startsWith('/api/codex-cloud/')) return route.fulfill({ status: 404, headers, json: {} });
     if (url.pathname === '/backend-api/wham/tasks/list') {
       if (Number(url.searchParams.get('limit')) > 19) return route.fulfill({ status: 400, headers, json: {} });
       return reply({ items: !emptyCloud && url.searchParams.get('task_filter') === 'current' ? [task().task] : [], cursor: null });
@@ -209,9 +211,11 @@ module.exports = async function testOpenAI({ context, panel, watch, check, readD
     await full.file('Projects/Work/files/Brief.pdf').async('string') === '%PDF-1.7 bytes for file-brief\n%%EOF' &&
     await full.file('Library/Book.xlsx').async('string') === 'bytes for file-lib' &&
     full.file(/^Codex\/Active\/.*Changes\.diff$/).length === 1);
-  check('only chatgpt.com is requested, with no bearer token on signed file downloads',
-    await page.evaluate(() => window.grants.length === 5 && window.grants.every((origins) =>
-      origins.join() === 'https://chatgpt.com/*,https://files.oaiusercontent.com/*'))
+  check('only Cloud and combined lists request thread permission, signed file downloads receive no bearer token',
+    await page.evaluate(() => window.grants.length === 5 && window.grants.every((origins, i) =>
+      origins.join() === 'https://chatgpt.com/*,https://files.oaiusercontent.com/*' +
+        (i < 3 ? '' : ',https://codex-cloud-backend.chatgpt.com/*')))
+      && calls.filter(({ url }) => url.origin === cloudOrigin).length === 4
       && calls.every((req) => req.method === 'GET' && (['/api/auth/session', '/backend-api/estuary/content'].includes(req.url.pathname)
         ? !req.auth : req.auth === 'Bearer fixture')));
   await page.fill('#zipFilename', 'Workspace');
@@ -290,5 +294,13 @@ module.exports = async function testOpenAI({ context, panel, watch, check, readD
   check('a Cloud thread and its environment export when dashboard lists are empty',
     await page.isHidden('#codexNotice') && thread.messages.map((m) => m.text).join() === 'Check this,Done' &&
     !(await threads.file('Codex/Example/environment.json').async('string')).includes('NEVER'));
+  const beforeOptOut = calls.length;
+  await page.uncheck('#cloudThreads');
+  await page.click('#load');
+  await page.waitForSelector('#rows li');
+  check('disabling Cloud threads clears old results and skips the permission and all thread requests',
+    await page.locator('#rows li').count() === 1 && (await page.textContent('#warnings')).includes('excluded') &&
+    await page.evaluate(() => window.grants.at(-1).length === 2) &&
+    calls.slice(beforeOptOut).every(({ url }) => url.origin !== cloudOrigin));
   await page.close();
 };

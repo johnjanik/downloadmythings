@@ -2,7 +2,7 @@
 // can fail independently. A refused session or rate limit stops all web reads.
 if (typeof module !== 'undefined' && module.exports) Object.assign(globalThis, require('./i18n.js'));
 
-async function openAIHistory(source, get, signal, report = () => {}, cloudPages) {
+async function openAIHistory(source, get, signal, report = () => {}, cloudPages, cloudThreads) {
   const rows = new Map();
   const warnings = [];
   const codexTasks = 'wham/tasks/list';
@@ -141,12 +141,18 @@ async function openAIHistory(source, get, signal, report = () => {}, cloudPages)
           report(rows.size);
         }));
     }
+    if (!cloudThreads) {
+      warnings.push(t('Codex Cloud threads were excluded.'));
+      return;
+    }
     for (const archived of [false, true]) {
       const label = archived ? t('Archived history may be incomplete.') : t('Active history may be incomplete.');
       await attempt('Codex Cloud · ' + label, () =>
-        cloudPages('v1/threads', { limit: '19', archived: String(archived) }, (thread) => {
+        cloudPages('v1/threads', { limit: '5', archived: String(archived) }, (thread) => {
+          const attached = Array.isArray(thread.environments) ? thread.environments : [];
           const environment = [thread.environmentConfigId, thread.environment_config_id, thread.environmentId,
-            thread.environment_id, thread.projectId].map((id) => projects.get(id)).find(Boolean);
+            thread.environment_id, ...attached.flatMap((env) => [env?.environmentConfigId, env?.environmentId]),
+            thread.projectId].map((id) => projects.get(id)).find(Boolean);
           add({ source: 'codex', id: thread.id, cloudThread: true, title: title(thread),
             archived: thread.archived ?? archived, created_at: thread.createdAt ?? thread.created_at,
             updated_at: thread.updatedAt ?? thread.updated_at, environment });
@@ -212,7 +218,7 @@ async function openAIHistory(source, get, signal, report = () => {}, cloudPages)
         } else if (valid(item.file_id) || (item.kind === 'file' && /^(?:lib)?file[-_]/.test(item.id))) {
           const id = valid(item.file_id) ? item.file_id : item.id;
           add({ source: 'file', id, title: item.name || item.file_name || id, libraryId: item.id, mime: item.mime_type,
-            sizeBytes: item.file_size_bytes ?? item.size_bytes,
+            sizeBytes: item.file_size_bytes ?? item.size_bytes ?? (item.size > 0 ? item.size : undefined),
             conversationId: valid(item.conversation_id) ? item.conversation_id : null,
             created_at: item.record_creation_time || item.created_at, updated_at: item.updated_at,
             archived: null, folders: names });

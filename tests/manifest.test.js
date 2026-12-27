@@ -29,7 +29,7 @@ describe('manifests', () => {
   it('requires only claude.ai and offers ChatGPT and its file host on demand without permanent content scripts', () => {
     expect(chrome.host_permissions).toEqual(['https://claude.ai/*']);
     expect(firefox.permissions.filter((p) => p.includes('://'))).toEqual(['https://claude.ai/*']);
-    const hosts = ['https://chatgpt.com/*', 'https://files.oaiusercontent.com/*'];
+    const hosts = ['https://chatgpt.com/*', 'https://files.oaiusercontent.com/*', 'https://codex-cloud-backend.chatgpt.com/*'];
     expect(chrome.optional_host_permissions).toEqual(hosts);
     expect(firefox.optional_permissions).toEqual(hosts);
     for (const manifest of [chrome, firefox]) {

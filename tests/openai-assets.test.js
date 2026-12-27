@@ -47,6 +47,38 @@ async function archive(rows, client, settings = options) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('files and artifacts on every visible branch', () => {
+  it('uses explicit nested IDs and unambiguous aliases for bare references in the same conversation', () => {
+    const ref = '01a23bc456de789';
+    const mapping = {
+      citation: node(null, 'assistant', 'Reference', { metadata: { content_references: [{ file_id: ref }] } }),
+      upload: node(null, 'user', '', { metadata: { attachments: [{ id: 'file_doc', file_id: ref, name: 'paper.pdf' }] } }),
+      nested: node(null, 'assistant', '', { metadata: { content_references: [
+        { file_id: 'short', data: { file: { id: 'file_src', name: 'source.c' } } }
+      ] } })
+    };
+    expect(assets.collect(row, { mapping }, options).map((item) => item.id)).toEqual(['file_doc', 'file_src']);
+    mapping.upload.message.metadata.attachments.push({ id: 'file_other', file_id: ref, name: 'paper.pdf' });
+    expect(assets.collect(row, { mapping }, options).map((item) => item.id)).toContain(ref);
+    delete mapping.upload;
+    expect(assets.collect(row, { mapping }, options).map((item) => item.id)).toContain(ref);
+  });
+
+  it('limits storage-key recovery to structured generated files and safe sandbox paths', () => {
+    const prefix = 'user-example/' + 'a'.repeat(32) + '/mnt/data/';
+    const mapping = {
+      answer: node(null, 'assistant', '', { metadata: { generated_files: [
+        { id: 'file_a', name: prefix + 'figures/plot.png' },
+        { id: 'file_b', name: prefix + '../outside.png' },
+        { id: 'file_c', name: 'other/' + prefix + 'wrong.png' }
+      ] } }),
+      upload: node(null, 'user', '', { metadata: { attachments: [{ id: 'file_d', name: prefix + 'upload.png' }] } })
+    };
+    const found = assets.collect(row, { mapping }, options);
+    expect(found[0]).toMatchObject({ id: 'file_a', name: 'plot.png', sandboxPath: '/mnt/data/figures/plot.png',
+      storedFirst: true, messageId: 'answer' });
+    expect(found.slice(1).every((file) => !file.sandboxPath)).toBe(true);
+  });
+
   it('uses explicit stored IDs over reference labels and keeps genuine path versions separate', () => {
     const mapping = {
       start: node(null, 'assistant', '[code](sandbox:/mnt/data/my%20code.py)', { metadata: {

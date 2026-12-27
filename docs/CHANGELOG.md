@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.6.2] - 2026-12-27
+
+- Read active and archived threads directly from Codex Cloud with optional site access. The environment picker and dashboard stay on chatgpt.com. Exports preserve chronological order and can retrieve items separately for turns that contain only metadata.
+- Added download fallbacks for generated images with a sandbox path in their storage key and for refused Library files. Short references can reuse a stored file when a descriptor explicitly links both IDs.
+
 ## [0.6.1] - 2026-12-27
 
 - Added authenticated downloads for ChatGPT Library originals, alternate Library and conversation file lookups, and size checks against Library metadata.

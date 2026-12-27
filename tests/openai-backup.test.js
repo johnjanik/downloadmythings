@@ -20,7 +20,7 @@ async function webClient(handler) {
     if (url.pathname === '/api/auth/session') return json(session);
     return handler(url, init);
   });
-  return api.createOpenAIClient(signal);
+  return api.createOpenAIClient(signal, { cloudThreads: true });
 }
 
 async function backup(rows, client, options = {}) {
@@ -39,6 +39,36 @@ async function backup(rows, client, options = {}) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('full web backups', () => {
+  it('recovers a generated image from its message after the stored ID fails, without exposing the storage key', async () => {
+    const chat = inputs.chat();
+    chat.mapping.user.message.metadata.attachments = [];
+    chat.mapping.user.message.content.parts = ['Draw'];
+    chat.mapping.answer.message.id = 'owner';
+    chat.mapping.answer.message.content.parts = ['Here'];
+    chat.mapping.answer.message.metadata = { generated_files: [
+      { file_id: 'file_plot', name: 'user-example/' + 'b'.repeat(32) + '/mnt/data/images/plot.png' }
+    ] };
+    const calls = [];
+    const bytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 255]);
+    const client = await webClient(({ pathname, searchParams: q }) => {
+      calls.push(pathname);
+      if (pathname === '/backend-api/conversation/chat1') return json(chat);
+      if (pathname === '/backend-api/conversation/chat1/interpreter/download' &&
+          q.get('message_id') === 'owner' && q.get('sandbox_path') === '/mnt/data/images/plot.png') {
+        return new Response(bytes, { headers: { 'Content-Disposition': 'attachment; filename="plot.png"' } });
+      }
+      return json({}, 404);
+    });
+    const { zip, manifest } = await backup([{ source: 'chatgpt', id: 'chat1', title: 'Test' }], client);
+    expect(calls[1]).toBe('/backend-api/files/download/file_plot');
+    expect(manifest.counts.originals).toBe(1);
+    expect(manifest.files.missing).toBe(0);
+    const entry = manifest.saved[0].files[0];
+    expect(entry).toMatchObject({ name: 'plot.png', source: 'sandbox', sha256: sha(bytes) });
+    expect(await zip.file(entry.path).async('nodebuffer')).toEqual(bytes);
+    expect(JSON.stringify(manifest)).not.toContain('user-example');
+  });
+
   it('recovers a sandbox link by its explicit file ID and reuses the original across the Library and chat', async () => {
     const chat = inputs.chat();
     chat.mapping.user.message.metadata.attachments = [];
@@ -228,21 +258,21 @@ describe('Codex projects, source and document files', () => {
       if (pathname.endsWith('/threads')) {
         return json({ data: q.get('archived') === 'true' ? [] : [{ id: 'thread', name: 'Fix', environmentConfigId: 'env' }] });
       }
-      if (pathname === '/api/codex-cloud/v2/threads/thread/turns') {
-        if (q.get('itemsView') !== 'full' || q.get('sortDirection') !== 'asc') return json({}, 400);
-        if (!q.has('cursor')) return json({ data: [{ id: 'a', items: [
+      if (pathname === '/v2/threads/thread/turns') {
+        if (q.get('itemsView') !== 'full' || q.get('sortDirection') !== 'desc') return json({}, 400);
+        if (!q.has('cursor')) return json({ data: [{ id: 'b', items: [
+          { type: 'fileChange', status: 'completed', changes: [
+            { path: 'Sources/main.swift', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-print(1)\n+print(2)\n' }
+          ] },
+          { type: 'agentMessage', text: 'Saved it' }
+        ] }], nextCursor: 'next+/=' });
+        if (q.get('cursor') === 'next+/=') return json({ data: [{ id: 'a', items: [
           { type: 'userMessage', content: [{ type: 'text', text: 'Write Swift' }] },
           { type: 'developerMessage', text: 'secret-data' },
           { type: 'commandExecution', command: 'secret-data' },
           { type: 'fileChange', status: 'completed', changes: [
             { path: 'Sources/main.swift', kind: { type: 'add' }, diff: 'print(1)\n' }
           ] }
-        ] }], nextCursor: 'next+/=' });
-        if (q.get('cursor') === 'next+/=') return json({ data: [{ id: 'b', items: [
-          { type: 'fileChange', status: 'completed', changes: [
-            { path: 'Sources/main.swift', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-print(1)\n+print(2)\n' }
-          ] },
-          { type: 'agentMessage', text: 'Saved it' }
         ] }], nextCursor: 'last' });
         return json({ detail: 'secret-data' }, 404);
       }
@@ -261,7 +291,7 @@ describe('Codex projects, source and document files', () => {
 
   it('finds nested Codex tasks with empty global lists, exports environment metadata and source without tool logs', async () => {
     const client = await webClient(({ pathname, searchParams }) => {
-      if (pathname.startsWith('/api/codex-cloud/')) return json({ data: [] });
+      if (pathname.endsWith('/environment-configs') || pathname === '/v1/threads') return json({ data: [] });
       if (pathname.endsWith('/environments')) return json([{ id: 'env', label: 'Mobile', setup_script: 'secret-data' }]);
       if (pathname.endsWith('/tasks/list')) {
         if (!searchParams.has('environment_id')) return json({ items: [] });
@@ -362,7 +392,7 @@ describe('long exports', () => {
         headers.push(init.headers.Authorization);
         return init.headers.Authorization === 'Bearer fresh' ? json(inputs.chat()) : json({}, 401);
       });
-      const client = await api.createOpenAIClient(signal);
+      const client = await api.createOpenAIClient(signal, { cloudThreads: true });
       const row = { source: 'chatgpt', id: 'chat1' };
       if (account === 'test') {
         expect((await client.detail(row)).id).toBe('chat1');
