@@ -23,6 +23,20 @@ For a custom backup, use **Load history**. Review warnings before you download. 
 
 **ChatGPT** and **Codex cloud** can each load just that history. For a single item use **Use open tab**, or paste a private link under **Load one chat or task by link**. Supported paths on chatgpt.com include `/c/<id>`, `/g/<project-or-GPT>/c/<id>` and `/codex/tasks/<id>`. Shared conversation links are unsupported.
 
+## Verify a backup
+
+1. Open **ChatGPT & Codex → Verify a backup → Choose ZIP parts…**. Select every ZIP from one export together, including the last part. Keep the original ZIP names. You can also select the root `manifest.json` alone to see what was recorded.
+2. Check **Verified** and **Missing refs** separately. A backup can contain every listed original and still have missing references. Expand **Show affected files on this device** to see the names. Several references can point to the same file.
+3. To check your own originals, choose **Compare a folder…**. Content matches require an equal file extension, byte count and SHA-256. Project path matches also require the same relative path under one **Local Codex** project with that folder name. The check covers files the browser supplies. Run it once per folder.
+4. To check web coverage, keep the correct workspace open and choose **Compare with ChatGPT** in the extension. This reads the available lists, chats, tasks and files again. It can take as long as an export and use as much bandwidth. It skips saved memories. Check the unavailable references, failed items, warnings and missing task or environment IDs.
+5. **Save counts only** downloads `backup-check.json` with the archive results and the latest comparisons. **Clear results** drops the selections.
+
+The ZIP check compares the sizes and SHA-256 hashes of files recorded in recent DownloadMyThings manifests. It also checks the presence of listed transcripts, metadata and indexes. A PDF header and end marker are basic checks for truncation. **Inside ZIPs** counts names one level inside verified ZIP attachments. The inner files have no individual hashes in the outer manifest. Files over 512 MiB and root manifests over 32 MiB exceed the checker's per-entry limits.
+
+The current workspace can change since the export. It may omit expired files, other workspaces, local sessions or entire task lists. A matching hash confirms file content. It cannot establish that every file was discovered. If no Codex cloud data appears, see [Import local Codex projects and sessions](#import-local-codex-projects-and-sessions).
+
+For a standalone offline copy, run `node scripts/backup-checker.mjs backup-checker.html` from the repository and open the resulting HTML file in Chrome or Firefox. You can optionally append the path to a root manifest to prefill aggregate counts. The offline page supports ZIP and folder checks. Workspace comparison requires the extension.
+
 ## Retry an incomplete download
 
 1. Keep a signed-in ChatGPT tab open. Check the workspace and the extension's site access. After a rate limit, wait for it to clear.
@@ -32,6 +46,8 @@ For a custom backup, use **Load history**. Review warnings before you download. 
 The selection is local. The exporter matches source and ID against the current list. It ignores URLs and paths in the manifest. It selects failures and items with warnings, missing files, incomplete reconstructions or extracted text. An older manifest cannot select tasks it never listed. Use a fresh **Export everything** to include newly discovered items.
 
 A `lookup` error means the service did not provide a usable file link. A `content` error concerns the file transfer, and `validation` means the response failed a file check. `not-requested` means an earlier session failure or rate limit prevented a request. A 403 indicates refusal and a 404 can indicate an expired or unavailable file. The extension cannot restore deleted files or content the service no longer returns. Never paste credentials into the extension.
+
+If a preview link cannot be used, the exporter also tries a supported alternative supplied by ChatGPT and can request an explicit download. An unsupported address remains a missing reference. New manifests give a broad address category for diagnosis without storing the signed link.
 
 ## Import a ChatGPT data export offline
 

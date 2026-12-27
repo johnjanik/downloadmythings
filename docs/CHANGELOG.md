@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added local verification of ChatGPT and Codex ZIP parts against the manifest, including original file hashes, PDF markers and a separate inventory of ZIP attachment filenames. Compare with a local source folder or the current web workspace and save a counts-only report.
+- ChatGPT tries an explicit download and supported alternative links when a file preview fails. The summary now shows all error categories.
+
 - ChatGPT file downloads can retry through an open signed-in tab, use alternative Library and project lookups, and fetch signed downloads from the optional files.oaiusercontent.com host. The manifest now distinguishes original files, inline content, snippets and reconstructed source, with SHA-256 hashes, byte counts and retryable failures.
 - Added **Export everything**, whole-project, files-only and chats-only actions, plus incomplete item selection from a previous manifest. The full web backup includes saved memories when available.
 - Added Codex environment discovery, source reconstruction from recorded patches, and a local project folder picker for original files.

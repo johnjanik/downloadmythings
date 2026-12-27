@@ -305,6 +305,28 @@ describe('complete web exports', () => {
     expect(calls.slice(1).every(({ url }) => url.pathname === '/backend-api/files/download/file_1')).toBe(true);
   });
 
+  it('requests the original or an alternate supported address without following unsafe links', async () => {
+    const unsupported = 'https://oaisdmntprcentralus.blob.core.windows.net/object?sig=private';
+    const safe = '/backend-api/estuary/content?id=file-a';
+    const calls = mock(({ pathname, searchParams }) => {
+      if (pathname.endsWith('/estuary/content')) return new Response('original');
+      if (pathname.endsWith('/file-a') && searchParams.get('download_intent') === 'true') return json({ download_url: safe });
+      if (pathname.endsWith('/file-b')) return json({ download_url: unsupported, content_url: safe });
+      return json({ download_url: unsupported });
+    });
+    const client = await createOpenAIClient(new AbortController().signal);
+    for (const id of ['file-a', 'file-b']) {
+      const file = await client.download({ id });
+      expect(new TextDecoder().decode(file.content)).toBe('original');
+    }
+    expect(calls.filter(({ url }) => url.pathname.endsWith('/file-a'))).toHaveLength(2);
+    expect(calls.filter(({ url }) => url.pathname.endsWith('/file-b'))).toHaveLength(1);
+    const error = await client.download({ id: 'file-c' }).catch((e) => e);
+    expect(error).toMatchObject({ stage: 'content', addressCategory: 'regional-storage' });
+    expect(error.message + JSON.stringify(error)).not.toMatch(/sig|private|blob\.core/);
+    expect(calls.every(({ url }) => url.origin === 'https://chatgpt.com')).toBe(true);
+  });
+
   it('uses the Library content endpoint for a native file that only has a Library ID', async () => {
     const calls = mock(({ pathname }) => pathname.endsWith('/content_url')
       ? json({ content_url: '/backend-api/estuary/content?id=abc' }) : new Response('hello'));

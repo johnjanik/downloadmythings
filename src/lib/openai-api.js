@@ -226,10 +226,35 @@ async function createOpenAIClient(signal) {
       if (valid(conversationId)) {
         paths.push('files/download/' + id + '?download_intent=false&check_context_scopes_for_conversation_id=' + conversationId);
       }
+      // Ask for the original explicitly when the normal file link fails.
+      // Some documents have a usable download but no supported preview.
+      const params = new URLSearchParams({ download_intent: 'true', inline: 'false' });
+      if (valid(conversationId)) params.set('check_context_scopes_for_conversation_id', conversationId);
+      if (valid(projectId)) params.set('gizmo_id', projectId);
+      paths.push('files/download/' + id + '?' + params);
       paths.push('files/' + id + '/download');
     }
     if (!paths.length) throw new Error(t('Missing or invalid file ID.'));
     return paths;
+  }
+
+  // Keep a non-identifying diagnostic category when no link is usable.
+  // Never log the hostname, path, query or a signed address.
+  function contentAddress(info) {
+    let category = 'invalid';
+    for (const address of [info.download_url, info.content_url]) {
+      if (typeof address !== 'string' || !address) continue;
+      let url;
+      try { url = new URL(address, DMT_CHATGPT_ORIGIN); } catch (error) { continue; }
+      if (url.protocol !== 'https:' || url.username || url.password || url.port) continue;
+      if (url.origin === DMT_CHATGPT_ORIGIN && url.pathname === '/backend-api/estuary/content') return url.pathname + url.search;
+      if (url.origin === 'https://files.oaiusercontent.com') return url.href;
+      if (url.origin === DMT_CHATGPT_ORIGIN) category = 'chatgpt-path';
+      else if (url.hostname.endsWith('.oaiusercontent.com')) category = 'other-file-host';
+      else if (/^oaisdmntpr[a-z0-9]+\.blob\.core\.windows\.net$/.test(url.hostname)) category = 'regional-storage';
+      else category = 'other-host';
+    }
+    throw Object.assign(new Error(t('Unsupported file download address.')), { addressCategory: category });
   }
 
   async function download(file) {
@@ -244,14 +269,7 @@ async function createOpenAIClient(signal) {
           throw new Error(t('File unavailable or expired.'));
         }
         stage = 'content';
-        let url;
-        try { url = new URL(address, DMT_CHATGPT_ORIGIN); } catch (error) { /* rejected below */ }
-        const sameSite = url?.origin === DMT_CHATGPT_ORIGIN && url.pathname === '/backend-api/estuary/content';
-        const cdn = url?.origin === 'https://files.oaiusercontent.com';
-        if ((!sameSite && !cdn) || url.username || url.password) {
-          throw new Error(t('Unsupported file download address.'));
-        }
-        const result = await fileRequest(cdn ? url.href : url.pathname + url.search, stage);
+        const result = await fileRequest(contentAddress(info), stage);
         stage = 'validation';
         const mime = result.mime || info.mime_type || file.mime;
         const name = info.file_name || file.name;
@@ -282,7 +300,8 @@ async function createOpenAIClient(signal) {
         if (fileLimit || stopped) throw error;
         // Keep the most useful error when a later fallback does not exist.
         if (!failure || stage !== 'lookup') failure = error;
-        if (!error.status && !file.libraryId && !file.conversationId && !file.projectId) break;
+        if (!error.status && !file.libraryId && !file.conversationId && !file.projectId &&
+            !(error.addressCategory && candidate.includes('download_intent=false'))) break;
       }
     }
     throw failure;

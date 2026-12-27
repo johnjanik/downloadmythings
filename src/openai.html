@@ -16,6 +16,77 @@
     </header>
     <h1>Export history</h1>
     <fieldset id="controls">
+      <details id="verification">
+        <summary>Verify a backup</summary>
+        <section>
+          <h2>Original files in your ZIPs</h2>
+          <p>Select every ZIP part from one DownloadMyThings export. This check runs locally. It compares file sizes and SHA-256 hashes with the manifest and checks PDF markers.</p>
+          <div class="line">
+            <button class="primary" id="verifyChoose">Choose ZIP parts…</button>
+            <input type="file" id="verifyParts" multiple accept=".zip,.json" hidden>
+            <button id="verifyReport" hidden>Save counts only</button>
+            <button id="verifyClear" hidden>Clear results</button>
+          </div>
+          <p class="hint">A root manifest.json alone shows recorded counts. It cannot confirm that the files are in your ZIPs.</p>
+          <div id="verifyResult" hidden>
+            <h2 id="verifyHeading"></h2>
+            <p id="verifySummary"></p>
+            <div class="tableScroll">
+              <table>
+                <thead><tr><th>Type</th><th>Listed</th><th>Verified</th><th>Missing refs</th><th>Snippets</th><th>Inside ZIPs</th></tr></thead>
+                <tbody id="verifyTypes"></tbody>
+              </table>
+            </div>
+            <p class="hint">Counts are per saved path. One original can have several missing references. Transcripts, inline text and snippets are excluded from original counts.</p>
+            <p class="hint">Inside ZIPs counts filenames one level inside verified ZIP attachments. These inner files have no separate checksums in this manifest.</p>
+            <p id="verifyCodex"></p>
+            <p id="verifyIssues"></p>
+            <details id="verifyDetails" hidden>
+              <summary>Show affected files on this device</summary>
+              <ul id="verifyNames"></ul>
+            </details>
+          </div>
+          <div id="folderCheck" hidden>
+            <h2>Compare files on this computer</h2>
+            <p>Choose a folder of originals or a Codex project. Each file is checked locally by extension, size and SHA-256 against verified originals. Files inside ZIP attachments are excluded.</p>
+            <button id="verifyFolder">Compare a folder…</button>
+            <input type="file" id="verifyFolderFiles" webkitdirectory multiple hidden>
+            <div id="folderResult" hidden>
+              <p id="folderSummary"></p>
+              <div class="tableScroll">
+                <table>
+                  <thead><tr><th>Type</th><th>Selected</th><th>Content matches</th><th>Project path matches</th></tr></thead>
+                  <tbody id="folderTypes"></tbody>
+                </table>
+              </div>
+              <p class="hint">Project path matches require a single exported local project with the same folder name, relative paths and file contents. A renamed or sanitized path can differ.</p>
+              <details id="folderDetails" hidden>
+                <summary>Show folder differences on this device</summary>
+                <ul id="folderNames"></ul>
+              </details>
+            </div>
+          </div>
+          <div id="workspaceCheck" hidden>
+            <h2>Compare with your current workspace</h2>
+            <p>With ChatGPT open and signed in, re-read all available web files to compare their hashes and check listed task and environment IDs. This can use as much data as another export. No archive or local file is uploaded and no second backup is saved.</p>
+            <button id="verifyLive">Compare with ChatGPT</button>
+            <div id="liveResult" hidden>
+              <p id="liveSummary"></p>
+              <div class="tableScroll">
+                <table>
+                  <thead><tr><th>Type</th><th>Available</th><th>Matched</th><th>Unavailable refs</th></tr></thead>
+                  <tbody id="liveTypes"></tbody>
+                </table>
+              </div>
+              <p id="liveCodex"></p>
+              <details id="liveDetails" hidden>
+                <summary>Show comparison issues on this device</summary>
+                <ul id="liveNames"></ul>
+              </details>
+            </div>
+          </div>
+        </section>
+      </details>
       <div class="sources" role="group" aria-label="Source">
         <button data-source="all" aria-pressed="false">All web data</button>
         <button data-source="chatgpt" aria-pressed="true" translate="no">ChatGPT</button>
@@ -159,6 +230,8 @@
   <script src="lib/openai-code.js"></script>
   <script src="lib/openai-assets.js"></script>
   <script src="lib/openai-export.js"></script>
+  <script src="lib/openai-verify.js"></script>
+  <script src="verify.js"></script>
   <script src="openai.js"></script>
 </body>
 </html>

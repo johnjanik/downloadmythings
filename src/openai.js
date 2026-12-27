@@ -40,7 +40,7 @@
     });
   }
 
-  async function run(action) {
+  async function run(action, scrollToWarnings = true) {
     if (job) return;
     job = new AbortController();
     $('controls').disabled = true;
@@ -55,7 +55,7 @@
       job = null;
       $('job').hidden = true;
       $('controls').disabled = false;
-      if ($('status').textContent || warnings.length) $('feedback').scrollIntoView({ block: 'nearest' });
+      if ($('status').textContent || (scrollToWarnings && warnings.length)) $('feedback').scrollIntoView({ block: 'nearest' });
     }
   }
 
@@ -312,7 +312,7 @@
             errors.set(key, (errors.get(key) || 0) + 1);
           }
         }
-        for (const [key, count] of [...errors].sort((a, b) => b[1] - a[1]).slice(0, 3)) message += ' ' + count + ' × ' + key;
+        for (const [key, count] of [...errors].sort((a, b) => b[1] - a[1])) message += ' ' + count + ' × ' + key;
       }
       if (problems) message += ' ' + t('See manifest.json for warnings and failures.');
       if (options.includeMemory && !result.memory) message += ' ' + t('Saved memories were unavailable.');
@@ -320,6 +320,11 @@
     }
   }
 
+  setupBackupVerification({ run: (action) => run(action, false), report, status, compare: async (signal) => {
+    await requestSite();
+    const client = await createOpenAIClient(signal);
+    return inspectOpenAIWorkspace(client, signal, report);
+  } });
   for (const button of document.querySelectorAll('[data-source]')) {
     button.addEventListener('click', () => {
       if (button.dataset.source !== source) chooseSource(button.dataset.source);
