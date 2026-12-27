@@ -17,7 +17,7 @@ Open **ChatGPT & Codex** at the top of the panel. This opens a separate tab and 
 
 Files are included by default with Markdown, plain text and JSON. The ZIP can contain uploads, generated files, images, Canvas documents and code. Available Codex patches and recoverable source are included by default. Use **Select from previous manifest…** after loading history to retry incomplete items. Choose JSON to keep alternate visible branches. PDF prints transcripts only.
 
-Check the list warnings and the ZIP’s `manifest.json` for missing files, incomplete edits and failed items. [The export guide](docs/OPENAI.md) covers file locations, permissions and what each source returns.
+Check the list warnings and the ZIP’s `manifest.json` for missing files, incomplete edits and failed items. If Codex recorded only patches, the session’s `artifacts.json` links each affected source to its edits. Use **Local Codex → Add project folder…** for the original files in a checkout. [The export guide](docs/OPENAI.md) covers file locations, permissions and what each source returns.
 
 ## Claude features
 

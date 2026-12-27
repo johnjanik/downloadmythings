@@ -63,6 +63,44 @@ describe('files and artifacts on every visible branch', () => {
     expect(assets.collect(row, { mapping }, options).map((item) => item.id)).toContain(ref);
   });
 
+  it('resolves alternate pointer and ID fields in references, parts and nested files', () => {
+    const ref = 'f123456789abcde';
+    const mapping = {
+      citation: node(null, 'assistant', '', { metadata: { content_references: [{ file_id: ref }] } }),
+      files: node('citation', 'assistant', '[Source](sandbox:/mnt/data/code.c)', { metadata: { content_references: [
+        { fileId: ref, data: { sandbox_path: '/mnt/data/code.c', file: { pointer: 'sediment://file_src', fileName: 'code.c' } } },
+        { file_id: 'label', name: 'notes.tex', file: { library_id: 'libfile_notes' } },
+        { fileId: 'file_py' }, { pointer: 'file-service://file_md' }, { library_id: 'libfile_page' },
+        { id: 'widget', pointer: 'https://example.org/file_other' }
+      ] } }),
+      parts: node('files', 'user', '', { content: { content_type: 'multimodal_text', parts: [
+        { fileId: 'file_upload' }, { library_id: 'libfile_other' }, { audio_asset_pointer: { pointer: 'sediment://file_audio' } }
+      ] } })
+    };
+    expect(assets.collect(row, { mapping }, options)).toMatchObject([
+      { id: 'file_src', name: 'code.c', messageId: 'files', sandboxPath: '/mnt/data/code.c' },
+      { id: 'libfile_notes', libraryId: 'libfile_notes', name: 'notes.tex' },
+      { id: 'file_py' }, { id: 'file_md' }, { id: 'libfile_page' },
+      { id: 'file_upload', kind: 'upload' }, { id: 'libfile_other' }, { id: 'file_audio' }
+    ]);
+  });
+
+  it('keeps conflicting nested descriptors separate without guessing the target of a citation', () => {
+    const ref = 'f123456789abcde';
+    const mapping = { answer: node(null, 'assistant', '', { metadata: { content_references: [
+      { file_id: ref, name: 'ambiguous.md', data: { pointer: 'sediment://file_one' }, file: { fileId: 'file_two' } },
+      { fileId: 'file_outer', name: 'outer.py', data: { file: { pointer: 'sediment://file_inner', name: 'inner.c' } } }
+    ] } }) };
+    expect(assets.collect(row, { mapping }, options)).toMatchObject([
+      { id: ref, name: 'ambiguous.md' }, { id: 'file_one', name: '' }, { id: 'file_two', name: '' },
+      { id: 'file_outer', name: 'outer.py' }, { id: 'file_inner', name: 'inner.c' }
+    ]);
+    mapping.answer.message.metadata.content_references = [
+      { file_id: ref, data: { fileId: 'file_one', pointer: 'sediment://file_other' } }
+    ];
+    expect(assets.collect(row, { mapping }, options).map((file) => file.id)).toContain(ref);
+  });
+
   it('limits storage-key recovery to structured generated files and safe sandbox paths', () => {
     const prefix = 'user-example/' + 'a'.repeat(32) + '/mnt/data/';
     const mapping = {

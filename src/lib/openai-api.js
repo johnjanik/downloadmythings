@@ -143,6 +143,7 @@ async function createOpenAIClient(signal, { cloudThreads = false } = {}) {
   }
 
   const valid = (value) => typeof value === 'string' && /^[\w-]+$/.test(value);
+  const pageRejected = (error) => [400, 413, 422].includes(error.status);
 
   // Keep the same workspace for the web picker and the Cloud thread API.
   // Neither the origin nor the request path comes from a response link.
@@ -151,6 +152,7 @@ async function createOpenAIClient(signal, { cloudThreads = false } = {}) {
     if (!picker && !cloudThreads) throw new Error(t('Codex Cloud threads were excluded.'));
     const route = (picker ? '/api/codex-cloud/' : '/') + path;
     const query = new URLSearchParams(params);
+    const items = path.endsWith('/items');
     const cursors = new Set();
     const seen = new Set();
     for (;;) {
@@ -161,10 +163,16 @@ async function createOpenAIClient(signal, { cloudThreads = false } = {}) {
       } catch (error) {
         if (signal.aborted) throw error;
         if (error.status === 401 && await refresh()) continue;
-        if ([400, 413, 422].includes(error.status) && !picker && query.has('limit')) {
+        if (pageRejected(error) && !picker && query.has('limit')) {
           // Preserve the cursor and filters if the service lowers its page limit.
           if (query.get('limit') === '1') query.delete('limit');
           else query.set('limit', '1');
+          continue;
+        }
+        if (pageRejected(error) && query.get('itemsView') === 'full') {
+          // A single large turn can prevent even a one-turn page loading.
+          // Read the same page as metadata and page its items separately.
+          query.set('itemsView', 'notLoaded');
           continue;
         }
         if (error.status === 429) stopped = error;
@@ -174,11 +182,16 @@ async function createOpenAIClient(signal, { cloudThreads = false } = {}) {
       if (!Array.isArray(page?.data)) throw new Error(t('Unrecognized history response.'));
       const before = seen.size;
       for (const item of page.data) {
-        const id = path.endsWith('/items') ? item?.item?.id : item?.id;
+        const id = items ? item?.item?.id : item?.id;
         if (!valid(id)) throw new Error(t('Unrecognized history response.'));
-        if (seen.has(id)) continue;
-        seen.add(id);
-        await visit(item);
+        if (items && item.turnId != null && (!valid(item.turnId) || (params.turnId && item.turnId !== params.turnId))) {
+          throw new Error(t('Unrecognized history response.'));
+        }
+        // A thread-wide stream may reuse an item ID in a different turn.
+        const key = items && !params.turnId ? (item.turnId ?? '') + ':' + id : id;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        await visit(item, query.get('itemsView'));
       }
       const next = page.next_cursor ?? page.nextCursor;
       if (next == null || next === '') {
@@ -192,34 +205,64 @@ async function createOpenAIClient(signal, { cloudThreads = false } = {}) {
     }
   }
 
+  async function cloudDetail(id) {
+    const base = 'v2/threads/' + id;
+    const itemParams = { limit: '10', sortDirection: 'asc' };
+    const turns = [];
+    let pending;
+    try {
+      await cloudPages(base + '/turns', { limit: '5', sortDirection: 'desc', itemsView: 'full' }, async (turn, view) => {
+        const result = { id: turn.id, created_at: turn.startedAt, output_items: turn.items, error: turn.error };
+        if (['notLoaded', 'summary'].includes(turn.itemsView ?? view)) {
+          pending = result;
+          result.output_items = [];
+          await cloudPages(base + '/items', { turnId: turn.id, ...itemParams }, (entry) => {
+            result.output_items.push(entry.item);
+          });
+          pending = null;
+        }
+        if (!Array.isArray(result.output_items)) throw new Error(t('Unrecognized history response.'));
+        turns.push(result);
+      });
+      return { turns: turns.reverse() };
+    } catch (error) {
+      if (signal.aborted) throw error;
+      error.cloudStage = pending ? 'items' : 'turns';
+      if (pending?.output_items.length) turns.push(pending);
+      turns.reverse();
+      // When no turn could be read, try the thread's chronological item
+      // stream. Never replace an already retrieved history with a new one.
+      if (!turns.length && pageRejected(error)) {
+        const byId = new Map();
+        try {
+          await cloudPages(base + '/items', itemParams, ({ turnId, item }) => {
+            let turn = byId.get(turnId);
+            if (!turn) {
+              turn = { id: turnId, output_items: [] };
+              if (turnId) byId.set(turnId, turn);
+              turns.push(turn);
+            }
+            turn.output_items.push(item);
+          });
+          if (turns.length) return { turns };
+        } catch (failure) {
+          if (signal.aborted) throw failure;
+          failure.cloudStage = 'items';
+          error = failure;
+        }
+      }
+      if (!turns.length) throw error;
+      return { turns, historyWarning: t('Could not load all Codex turns. {0}', error.message + ' (' + error.cloudStage + ')') };
+    }
+  }
+
   async function detail({ source, id, cloudThread }) {
     if (!['chatgpt', 'codex', 'project'].includes(source) || !valid(id)) {
       throw new Error(t('Invalid chat or task ID.'));
     }
     if (source === 'project') return get('gizmos/' + id);
     if (source === 'chatgpt') return get('conversation/' + id);
-    if (cloudThread) {
-      const turns = [];
-      const base = 'v2/threads/' + id;
-      try {
-        await cloudPages(base + '/turns', { limit: '5', sortDirection: 'desc', itemsView: 'full' }, async (turn) => {
-          let items = turn.items;
-          if (turn.itemsView === 'notLoaded' || turn.itemsView === 'summary') {
-            items = [];
-            await cloudPages(base + '/items', { turnId: turn.id, limit: '10', sortDirection: 'asc' }, (entry) => {
-              if (entry.turnId && entry.turnId !== turn.id) throw new Error(t('Unrecognized history response.'));
-              items.push(entry.item);
-            });
-          }
-          if (!Array.isArray(items)) throw new Error(t('Unrecognized history response.'));
-          turns.push({ id: turn.id, created_at: turn.startedAt, output_items: items, error: turn.error });
-        });
-        return { turns: turns.reverse() };
-      } catch (error) {
-        if (signal.aborted || !turns.length) throw error;
-        return { turns: turns.reverse(), historyWarning: t('Could not load all Codex turns. {0}', error.message) };
-      }
-    }
+    if (cloudThread) return cloudDetail(id);
     const path = 'wham/tasks/' + id;
     const data = await get(path);
     if (data?.turns?.length || data?.task?.turns?.length || Object.keys(data?.turn_mapping || {}).length) return data;
@@ -337,6 +380,9 @@ async function createOpenAIClient(signal, { cloudThreads = false } = {}) {
     // construct one from a filename, storage key or citation.
     if (valid(library) && /^libfile_[\w-]{1,128}$/.test(library)) {
       paths.push('/api/library/files/' + library + '/download');
+      if (valid(id) && /^file[-_][\w-]{1,128}$/.test(id)) {
+        paths.push('/api/library/files/' + library + '/project-content?file_id=' + id);
+      }
     }
     if (valid(conversationId) && valid(id) && /^file[-_]/.test(id)) {
       const params = new URLSearchParams({ conversation_id: conversationId, download_intent: 'false', inline: 'true' });
@@ -428,7 +474,8 @@ async function createOpenAIClient(signal, { cloudThreads = false } = {}) {
     let expected = size(file.sizeBytes);
     let refusedOriginal = false;
     let failure;
-    for (const candidate of candidates(file)) {
+    const requests = candidates(file);
+    for (const candidate of requests) {
       let stage = 'lookup';
       try {
         // A viewer link might serve a thumbnail or converted preview.
@@ -436,9 +483,10 @@ async function createOpenAIClient(signal, { cloudThreads = false } = {}) {
         const inline = candidate.includes('&inline=true');
         const direct = openAILibraryContent(candidate);
         if ((direct || inline) && !refusedOriginal) continue;
-        if (inline && expected === undefined) continue;
+        if ((inline || direct?.id) && expected === undefined) continue;
         if (direct) {
           if (triedLibrary.has(candidate)) continue;
+          triedLibrary.add(candidate);
           stage = 'content';
           const result = await fileRequest(candidate, stage, context);
           stage = 'validation';
@@ -468,6 +516,13 @@ async function createOpenAIClient(signal, { cloudThreads = false } = {}) {
             return checkedFile(result, info, file, library ? address : candidate, expected);
           } catch (error) {
             if (signal.aborted || error.status === 429 || stopped || fileLimit) throw error;
+            if ([404, 415, 422].includes(error.status)) refusedOriginal = true;
+            // A standalone chat upload can lack a Library listing. A validated
+            // viewer URL associates its exact stored ID with a Library ID.
+            if (error.status === 415 && library?.id && library.id === file.id && !file.libraryId) {
+              const path = '/api/library/files/' + library.libraryId + '/download';
+              if (!requests.includes(path)) requests.push(path);
+            }
             refused = error;
           }
         }

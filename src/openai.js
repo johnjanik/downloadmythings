@@ -315,9 +315,9 @@
       if (!result) return;
       lastResult = result;
       $('retry').hidden = !openAIRetryRows(rows, result).matches.length;
-      const { missing, incomplete } = result.files;
+      const { missing, incomplete, patchOnly } = result.files;
       const counts = result.counts;
-      const problems = missing || incomplete || counts.extractedText || result.warnings.length || result.failures.length ||
+      const problems = missing || incomplete || patchOnly || counts.extractedText || result.warnings.length || result.failures.length ||
         result.saved.some((item) => item.warnings.length);
       let message = t('Saved {0} of {1} in {2}.', result.saved.length, items.length,
         tn('{n} ZIP file', '{n} ZIP files', result.parts.length));
@@ -326,6 +326,7 @@
           counts.originals, counts.originalBytes.toLocaleString(), missing);
         message += ' ' + t('Inline files {0}, reconstructed {1}, incomplete {2}, text fallbacks {3}, snippets {4}.',
           counts.inline, counts.reconstructed, incomplete, counts.extractedText, counts.snippets);
+        if (patchOnly) message += ' ' + t('Only patches were saved for {0} source files. See patchPaths in artifacts.json.', patchOnly);
         if (result.skipped.length) message += ' ' + t('No matching files in {0} items.', result.skipped.length);
       }
       if (source === 'all' || source === 'codex') message += ' ' + t('Codex environments {0}, sessions {1}.', counts.environments, counts.codex);
@@ -334,7 +335,7 @@
         for (const item of [...result.saved, ...result.failures]) {
           for (const entry of item.files?.length ? item.files : [item]) {
             if (!entry.message) continue;
-            const key = [entry.stage, entry.message].filter(Boolean).join(' · ');
+            const key = [entry.stage, entry.cloudStage, entry.message].filter(Boolean).join(' · ');
             errors.set(key, (errors.get(key) || 0) + 1);
           }
         }
