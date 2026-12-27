@@ -55,7 +55,7 @@
       job = null;
       $('job').hidden = true;
       $('controls').disabled = false;
-      if ($('status').textContent || (scrollToWarnings && warnings.length)) $('feedback').scrollIntoView({ block: 'nearest' });
+      if ($('status').textContent || (scrollToWarnings && !$('warnings').hidden)) $('feedback').scrollIntoView({ block: 'nearest' });
     }
   }
 
@@ -124,6 +124,22 @@
     renderRows();
   }
 
+  // Count the entire deduplicated list. Filters and Show more only change
+  // the matches below, never the number loaded from each source.
+  function showTotals() {
+    const web = source === 'all' || source === 'codex';
+    $('total').textContent = web ? tn('{n} web item loaded', '{n} web items loaded', rows.length)
+      : tn('{n} item', '{n} items', rows.length);
+    $('sourceCounts').hidden = !web || !rows.length;
+    if ($('sourceCounts').hidden) return;
+    const counts = { chatgpt: 0, project: 0, file: 0, image: 0, codex: 0, environment: 0 };
+    for (const row of rows) counts[row.source === 'file' && row.image ? 'image' : row.source]++;
+    $('chatgptCounts').hidden = source !== 'all';
+    $('chatgptCounts').textContent = t('ChatGPT chats {0} · ChatGPT projects {1} · Library files {2} · Images {3}',
+      counts.chatgpt, counts.project, counts.file, counts.image);
+    $('codexCounts').textContent = t('Codex cloud tasks {0} · Codex environments {1}', counts.codex, counts.environment);
+  }
+
   function setRows(result, append = false) {
     lastResult = null;
     $('retry').hidden = true;
@@ -137,10 +153,13 @@
     }
     rows = [...byId.values()].sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''));
     warnings = append ? warnings.concat(result.warnings) : result.warnings;
-    $('warnings').textContent = warnings.join(' ');
-    $('warnings').hidden = !warnings.length;
+    $('codexNotice').textContent = result.codexNotice || '';
+    $('codexNotice').hidden = !result.codexNotice;
+    const problems = warnings.filter((warning) => warning !== result.codexNotice);
+    $('warnings').textContent = problems.join(' ');
+    $('warnings').hidden = !problems.length;
     $('history').hidden = $('actions').hidden = !rows.length;
-    $('total').textContent = tn('{n} item', '{n} items', rows.length);
+    showTotals();
     $('project').replaceChildren();
     for (const row of rows.filter((item) => ['project', 'environment', 'folder'].includes(item.source))) {
       const label = row.source === 'project' ? row.title : 'Codex · ' + row.title;

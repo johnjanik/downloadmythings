@@ -11,6 +11,12 @@
 
 For a custom backup, use **Load history**. Review warnings before you download. Choose an entire project from the project menu, filter by title, item type, date or archive status, or select individual rows. **Download selected** saves checked rows. **Download all matches**, **Download files only** and **Download chats only** apply to all matches, including rows beyond **Show more**. Changing filters clears your selection. Only **Export everything** requests saved memories.
 
+### Understand the history count
+
+**All web data → Load history** counts every distinct row the workspace returned before filtering. The breakdown separates ChatGPT chats, projects, Library files, images, Codex cloud tasks and Codex environments. A chat listed in a project and in general history counts once. The number of matches changes with the filters. These counts describe the list before any files are downloaded.
+
+When Codex lists return no tasks, the other sources can still have many results. Use **All types → Codex cloud tasks** to see only the tasks in this list. If a task is visible in the same workspace online, try **Load one chat or task by link**. For a local checkout, choose **Local Codex → Add project folder…**. A failed request shows a separate warning because the corresponding count may be incomplete.
+
 ### What the browser can retrieve
 
 | Source | Contents |
@@ -18,7 +24,7 @@ For a custom backup, use **Load history**. Review warnings before you download. 
 | ChatGPT | Active and archived conversations, including those in projects. Attachments, generated files, Canvas documents and code can come from any visible branch. |
 | ChatGPT projects | Instructions, available project files and a project manifest. Choose **Download entire project** to include its chats, attachments and artifacts. |
 | Library and images | Native Library folders, files and generated images. External provider mounts are skipped. |
-| Codex cloud | Active and archived tasks, available environment names and IDs, environment-specific tasks, turns, messages, embedded images, patches and recoverable source. Some tasks return only their current turns. A warning appears if the workspace returns no tasks. |
+| Codex cloud | Active and archived tasks, available environment names and IDs, environment-specific tasks, turns, messages, embedded images, patches and recoverable source. Some tasks return only their current turns. An empty task list is noted on screen and in the export manifest. |
 | Local Codex | Sessions from the CLI, IDE or desktop app, plus any project folders you explicitly choose. These are separate from web history. |
 
 **ChatGPT** and **Codex cloud** can each load just that history. For a single item use **Use open tab**, or paste a private link under **Load one chat or task by link**. Supported paths on chatgpt.com include `/c/<id>`, `/g/<project-or-GPT>/c/<id>` and `/codex/tasks/<id>`. Shared conversation links are unsupported.
