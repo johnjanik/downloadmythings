@@ -164,23 +164,43 @@ var openAIAssets = (function () {
 
   function collect(row, data, options = {}) {
     const files = [];
-    const seen = new Set();
+    const seen = new Map();
     const linkedPaths = new Set();
+    const aliases = new Map();
     function add(file) {
       // Structured attachments are read before links in the same answer.
       // A known ID can resolve that precise link even if the sandbox expired.
       // Keep separate versions in other messages and distinct stored IDs.
-      if (file.id && seen.has(file.id)) return;
-      if (file.sandboxPath && file.messageId) {
+      const prior = file.id && seen.get(file.id);
+      if (file.sandboxPath && file.messageId && (!prior || file.messageId === prior.messageId)) {
         const path = file.messageId + ':' + file.sandboxPath;
         if (!file.id && linkedPaths.has(path)) return;
         linkedPaths.add(path);
       }
-      if (file.id) seen.add(file.id);
+      if (prior) {
+        // A message part can repeat the attachment with a better path.
+        // Don't borrow paths from another turn, even with the same name.
+        if (!prior.sandboxPath && file.sandboxPath && file.messageId === prior.messageId) {
+          prior.sandboxPath = file.sandboxPath;
+          prior.storedFirst = file.storedFirst;
+        }
+        if (!prior.name) prior.name = file.name;
+        if (!prior.libraryId) prior.libraryId = file.libraryId;
+        if (prior.sizeBytes == null) prior.sizeBytes = file.sizeBytes;
+        return;
+      }
+      if (file.id) seen.set(file.id, file);
       files.push(file);
     }
 
     const nativeId = (value) => typeof value === 'string' && /^(?:file[-_]|libfile_)[\w-]+$/.test(value);
+    const shortId = (value) => typeof value === 'string' && /^[a-f0-9]{15}$/i.test(value);
+    function rememberAlias(alias, id) {
+      if (!shortId(alias) || !nativeId(id)) return;
+      // Keep ambiguous aliases unresolved. These associations are valid
+      // only inside this conversation and come from one file descriptor.
+      aliases.set(alias, aliases.has(alias) && aliases.get(alias) !== id ? null : id);
+    }
     function stored(file, kind, context) {
       if (!file) return;
       const pointer = /^(?:sediment|file-service):\/\/([\w-]+)(?:[?#].*)?$/.exec(text(file.asset_pointer) || text(file.pointer));
@@ -189,16 +209,33 @@ var openAIAssets = (function () {
       // a real file pointer. Prefer the latter. Never invent an ID prefix.
       const ids = [text(file.file_id), text(file.fileId), pointer?.[1], text(file.id), libraryId];
       const id = ids.find(nativeId) || ids.find(Boolean);
+      for (const alias of ids) rememberAlias(alias, id);
       const extracted = text(file.extracted_text) || text(file.extracted_content);
       let path = text(file.sandbox_path);
-      if (!path && kind === 'generated' && context.messageId && text(file.url).startsWith('sandbox:/mnt/data/')) {
-        path = file.url.slice('sandbox:'.length);
-        try { path = decodeURIComponent(path); } catch (error) { /* keep literal percent signs */ }
+      let name = text(file.name) || text(file.file_name) || text(file.filename) || text(file.fileName);
+      let storedFirst = false;
+      if (kind === 'generated' && context.messageId) {
+        // Generated images can carry a storage key as their filename. The
+        // interpreter needs only the sandbox suffix and the owning message.
+        const storage = /^user-[\w-]+\/[a-f0-9]{32}(\/mnt\/data\/.+)$/i.exec(name);
+        if (storage) name = storage[1].split('/').pop();
+        if (!path) {
+          path = [file.url, file.file_path, file.path].find((v) => /^(?:sandbox:)?\/mnt\/data\//.test(text(v))) || '';
+          if (!path && storage && !/[\\\x00-\x1f]/.test(storage[1]) && !/(?:^|\/)\.{1,2}(?:\/|$)/.test(storage[1])) {
+            path = storage[1];
+            storedFirst = true;
+          }
+        }
+        if (path.startsWith('sandbox:/mnt/data/')) {
+          path = path.slice('sandbox:'.length);
+          try { path = decodeURIComponent(path); } catch (error) { /* keep literal percent signs */ }
+        }
       }
-      const name = text(file.name) || text(file.file_name) || text(file.filename) || text(file.fileName) || path.split('/').pop();
-      if (id || name || file.asset_pointer || path) add({ kind, id, name, libraryId, extracted, sandboxPath: path,
-        sizeBytes: file.file_size_bytes ?? file.size_bytes,
+      name ||= path.split('/').pop();
+      if (id || name || file.asset_pointer || path) add({ kind, id, name, libraryId, extracted, sandboxPath: path, storedFirst,
+        sizeBytes: file.file_size_bytes ?? file.size_bytes ?? (file.size > 0 ? file.size : undefined),
         mime: file.mime_type || file.mimeType, ...context });
+      return id;
     }
 
     function attachments(item, role, context) {
@@ -210,11 +247,14 @@ var openAIAssets = (function () {
       for (const file of array(item.metadata?.content_references)) {
         // A nested file descriptor may be the only place with a usable
         // ID. Keep the outer path and title for that same reference.
-        if (nativeId(file?.data?.file_id) && !nativeId(file.file_id) && !file.asset_pointer && !file.library_file_id) {
-          stored({ ...file, ...file.data }, kind, context);
+        const descriptor = [file?.data, file?.file, file?.data?.file].find((candidate) =>
+          nativeId(candidate?.file_id) || nativeId(candidate?.fileId) || nativeId(candidate?.id) ||
+          nativeId(candidate?.library_file_id) || /^(?:sediment|file-service):\/\//.test(text(candidate?.asset_pointer)));
+        if (descriptor && !nativeId(file.file_id) && !file.asset_pointer && !file.library_file_id) {
+          rememberAlias(file.file_id, stored({ ...file, ...descriptor }, kind, context));
           continue;
         }
-        if (file?.file_id || file?.library_file_id || file?.sandbox_path) stored(file, kind, context);
+        if (file?.file_id || file?.library_file_id || file?.asset_pointer || file?.sandbox_path) stored(file, kind, context);
         if (file?.data?.file_id) stored(file.data, kind, context);
       }
       const parts = array(item.content?.parts || item.content);
@@ -278,7 +318,10 @@ var openAIAssets = (function () {
         }
       }
     }
-    return files;
+    // A bare citation can precede the descriptor with its actual ID. The
+    // native attachment is already in files, so fetch and count it once.
+    return files.filter((file) => !(file.kind === 'generated' && !file.name && !file.sandboxPath &&
+      !file.extracted && aliases.get(file.id) && seen.has(aliases.get(file.id))));
   }
 
   function codexChanges(item, files) {

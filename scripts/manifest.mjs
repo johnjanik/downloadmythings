@@ -9,7 +9,8 @@ export const TARGETS = ['chrome', 'firefox'];
 export const FIREFOX_ADDON_ID = '{a419207e-b68e-4339-a2d2-dd10cca238bd}';
 
 const CLAUDE_HOST = 'https://claude.ai/*';
-const CHATGPT_HOSTS = ['https://chatgpt.com/*', 'https://files.oaiusercontent.com/*'];
+const CHATGPT_HOSTS = ['https://chatgpt.com/*', 'https://files.oaiusercontent.com/*',
+  'https://codex-cloud-backend.chatgpt.com/*'];
 const PANEL_PAGE = 'panel.html';
 
 const ICONS = {

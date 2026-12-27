@@ -28,14 +28,18 @@
 
   // Call permissions.request synchronously from the user's click. The user
   // can always use a file without granting access to chatgpt.com.
-  function requestSite() {
+  function requestSite(cloudThreads = false) {
     return new Promise((resolve, reject) => {
       if (!chrome.permissions?.request) {
         reject(new Error(t('This browser cannot request site access. Use a file or a current desktop browser.')));
         return;
       }
-      chrome.permissions.request({ origins: [DMT_CHATGPT_ORIGIN + '/*', 'https://files.oaiusercontent.com/*'] }, (granted) => {
-        if (chrome.runtime.lastError || !granted) reject(new Error(t('Allow access to chatgpt.com to load web history.')));
+      const origins = [DMT_CHATGPT_ORIGIN + '/*', 'https://files.oaiusercontent.com/*'];
+      if (cloudThreads) origins.push(DMT_CODEX_ORIGIN + '/*');
+      chrome.permissions.request({ origins }, (granted) => {
+        if (chrome.runtime.lastError || !granted) reject(new Error(cloudThreads
+          ? t('Allow the requested sites or turn off Include Codex Cloud threads and try again.')
+          : t('Allow access to chatgpt.com to load web history.')));
         else resolve();
       });
     });
@@ -206,7 +210,8 @@
       target = openAITarget($('url').value.trim());
       if (!target) throw new Error(t('Use a chatgpt.com chat or Codex task link.'));
     }
-    await requestSite();
+    const cloudThreads = mode === 'all' && (source === 'all' || source === 'codex') && $('cloudThreads').checked;
+    await requestSite(cloudThreads);
     if (mode === 'tab') {
       const url = await new Promise((resolve) => chrome.tabs.get(tabId, (tab) => {
         resolve(chrome.runtime.lastError ? '' : tab?.url);
@@ -214,7 +219,7 @@
       target = openAITarget(url);
       if (!target) throw new Error(t('The original tab must show a chatgpt.com chat or Codex task.'));
     }
-    const client = await createOpenAIClient(signal);
+    const client = await createOpenAIClient(signal, { cloudThreads });
     if (target) {
       const data = await client.detail(target);
       if (signal.aborted) return;
@@ -276,7 +281,8 @@
       if (options.format === 'pdf') options.format = 'markdown';
     }
     const web = items.some((item) => !item.read && !['folder', 'environment'].includes(item.source) && (!item.cached || options.includeFiles));
-    const client = web ? await createOpenAIClient(signal) : null;
+    const cloudThreads = $('cloudThreads').checked && items.some((row) => row.cloudThread);
+    const client = web ? await createOpenAIClient(signal, { cloudThreads }) : null;
     if (options.format === 'pdf') {
       const pages = $('printable');
       pages.replaceChildren();
@@ -341,10 +347,12 @@
   }
 
   setupBackupVerification({ run: (action) => run(action, false), report, status, compare: async (signal) => {
-    await requestSite();
-    const client = await createOpenAIClient(signal);
+    const cloudThreads = $('cloudThreads').checked;
+    await requestSite(cloudThreads);
+    const client = await createOpenAIClient(signal, { cloudThreads });
     return inspectOpenAIWorkspace(client, signal, report);
   } });
+  $('cloudThreads').addEventListener('change', clear);
   for (const button of document.querySelectorAll('[data-source]')) {
     button.addEventListener('click', () => {
       if (button.dataset.source !== source) chooseSource(button.dataset.source);

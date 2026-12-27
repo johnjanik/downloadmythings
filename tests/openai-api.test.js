@@ -3,6 +3,7 @@ import api from '../src/lib/openai-api.js';
 
 const { openAITarget, createOpenAIClient, dmtOpenAIRetry } = api;
 const session = { accessToken: 'fake-token', account: { id: 'workspace' } };
+const cloudOrigin = 'https://codex-cloud-backend.chatgpt.com';
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status });
 
 afterEach(() => vi.unstubAllGlobals());
@@ -13,7 +14,8 @@ function mock(clientResponse, cloudResponse = () => json({ data: [] })) {
     const url = new URL(address);
     calls.push({ url, init });
     if (url.pathname === '/api/auth/session') return json(session);
-    if (url.pathname.startsWith('/api/codex-cloud/')) return cloudResponse(url, init);
+    if (url.pathname === '/api/codex-cloud/v1/environment-configs' || url.origin === cloudOrigin) return cloudResponse(url, init);
+    if (url.pathname.startsWith('/api/codex-cloud/')) return json({}, 404);
     return clientResponse(url, init);
   });
   return calls;
@@ -73,7 +75,7 @@ describe('ChatGPT and Codex web access', () => {
       const items = Array.from({ length: count }, (_, i) => ({ id: filter + '-' + (start + i) }));
       return json({ items, cursor: start + count < 41 ? String(start + count) : null });
     });
-    const client = await createOpenAIClient(new AbortController().signal);
+    const client = await createOpenAIClient(new AbortController().signal, { cloudThreads: true });
     const { rows, warnings } = await client.list('all');
     expect(warnings).toEqual([]);
     expect(rows.filter((item) => item.source === 'chatgpt')).toHaveLength(3);
@@ -95,7 +97,7 @@ describe('ChatGPT and Codex web access', () => {
       if (q.get('cursor') === 'abc+/=') return json({ items: [{ id: 'next' }], cursor: 'last' });
       return json({ items: [{ id: 'last' }], cursor: null });
     });
-    const client = await createOpenAIClient(new AbortController().signal);
+    const client = await createOpenAIClient(new AbortController().signal, { cloudThreads: true });
     const { rows, warnings } = await client.list('codex');
     expect(warnings).toEqual([]);
     expect(rows.map((item) => item.id)).toEqual(['first', 'next', 'last']);
@@ -111,7 +113,7 @@ describe('ChatGPT and Codex web access', () => {
       if (q.get('task_filter') === 'archived') return json({ items: [{ id: 'old' }], cursor: null });
       return q.has('cursor') ? json({ detail: 'private' }, 400) : json({ items: [{ id: 'new' }], cursor: 'opaque' });
     });
-    const client = await createOpenAIClient(new AbortController().signal);
+    const client = await createOpenAIClient(new AbortController().signal, { cloudThreads: true });
     const { rows, warnings } = await client.list('codex');
     expect(rows.map((item) => item.id)).toEqual(['new', 'old']);
     expect(calls.filter(({ url }) => url.pathname.endsWith('/tasks/list'))).toHaveLength(4);
@@ -126,7 +128,7 @@ describe('ChatGPT and Codex web access', () => {
       if (q.get('task_filter') === 'archived') return json({ items: [{ id: 'task_3' }], cursor: null });
       return json({ items: [{ id: q.has('cursor') ? 'task_2' : 'task_1' }], cursor: 'abc+/=' });
     });
-    const client = await createOpenAIClient(new AbortController().signal);
+    const client = await createOpenAIClient(new AbortController().signal, { cloudThreads: true });
     const { rows, warnings } = await client.list('codex');
     expect(calls[1].url.pathname).toBe('/backend-api/wham/tasks/list');
     expect(calls[1].url.searchParams.get('task_filter')).toBe('current');
@@ -153,7 +155,7 @@ describe('ChatGPT and Codex web access', () => {
     await expect(createOpenAIClient(new AbortController().signal)).rejects.toThrow('Expected JSON');
     dmtOpenAIRetry.baseMs = 1;
     const calls = mock(() => json({}, 429));
-    const client = await createOpenAIClient(new AbortController().signal);
+    const client = await createOpenAIClient(new AbortController().signal, { cloudThreads: true });
     await expect(client.list('codex')).rejects.toThrow('429');
     expect(calls).toHaveLength(2 + dmtOpenAIRetry.attempts); // the session, the first try and each retry; no archive request after
   });
@@ -195,6 +197,56 @@ describe('ChatGPT and Codex web access', () => {
 });
 
 describe('complete web exports', () => {
+  it('skips the optional Cloud origin without excluding the workspace picker and dashboard', async () => {
+    const calls = mock(({ pathname }) => pathname.endsWith('/environments') ? json([]) : json({ items: [] }),
+      () => json({ data: [{ id: 'env', name: 'Project' }] }));
+    const client = await createOpenAIClient(new AbortController().signal);
+    const result = await client.list('codex');
+    expect(result.rows.map((row) => row.id)).toEqual(['env']);
+    expect(result.warnings).toEqual(['Codex Cloud threads were excluded.']);
+    await expect(client.detail({ source: 'codex', id: 'thread', cloudThread: true })).rejects.toThrow('excluded');
+    expect(calls.every(({ url }) => url.origin === 'https://chatgpt.com')).toBe(true);
+  });
+
+  it('reads Cloud turns and separately paged items in order with workspace headers and no cookies', async () => {
+    const calls = mock(() => json({}, 404), ({ pathname, searchParams: q }) => {
+      if (pathname === '/v2/threads/t/turns') {
+        if (q.get('limit') !== '1') return json({}, 400);
+        if (q.has('cursor')) return json({ data: [{ id: 'first', items: [{ type: 'userMessage' }] }] });
+        return json({ data: [{ id: 'last', itemsView: 'notLoaded', items: [] }], nextCursor: '+/=' });
+      }
+      if (pathname !== '/v2/threads/t/items' || q.get('turnId') !== 'last' || q.get('sortDirection') !== 'asc') return json({}, 404);
+      const entry = (id) => ({ turnId: 'last', item: { id, type: 'agentMessage', text: id } });
+      return q.get('cursor') === 'next' ? json({ data: [entry('a'), entry('b')] })
+        : json({ data: [entry('a')], nextCursor: 'next' });
+    });
+    const client = await createOpenAIClient(new AbortController().signal, { cloudThreads: true });
+    const detail = await client.detail({ source: 'codex', cloudThread: true, id: 't' });
+    expect(detail.turns.map((turn) => turn.id)).toEqual(['first', 'last']);
+    expect(detail.turns[1].output_items.map((item) => item.text)).toEqual(['a', 'b']);
+    expect(calls.at(-1).url.searchParams.get('cursor')).toBe('+/=');
+    for (const { url, init } of calls.slice(1)) {
+      expect(url.origin).toBe(cloudOrigin);
+      expect(init).toMatchObject({ method: 'GET', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
+        headers: { Authorization: 'Bearer fake-token', 'ChatGPT-Account-Id': 'workspace' } });
+    }
+  });
+
+  it('keeps Cloud access errors separate from ChatGPT errors and never accepts the Cloud origin as a file URL', async () => {
+    const calls = mock(({ pathname }) => pathname.includes('/files/download/')
+      ? json({ download_url: cloudOrigin + '/v1/threads' }) : json({ items: [] }),
+    ({ pathname }) => pathname.endsWith('/environment-configs') ? json({ data: [{ id: 'env' }] }) : json({ private: 'secret' }, 403));
+    const client = await createOpenAIClient(new AbortController().signal, { cloudThreads: true });
+    const result = await client.list('codex');
+    expect(result.codexNotice).toBe('');
+    expect(result.warnings).toHaveLength(2);
+    expect(result.warnings[0]).toMatch(/Active.*Codex Cloud returned HTTP 403/);
+    expect(result.warnings[1]).toMatch(/Archived.*Codex Cloud returned HTTP 403/);
+    await expect(client.download({ id: 'file_a' })).rejects.toThrow('Unsupported');
+    expect(calls.filter(({ url }) => url.origin === cloudOrigin)).toHaveLength(2);
+    expect(JSON.stringify(result)).not.toMatch(/secret|fake-token/);
+  });
+
   it('keeps personal and workspace Cloud environments and both thread lists separate from dashboard filters', async () => {
     const calls = mock(({ pathname }) => pathname.endsWith('/environments') ? json([]) : json({ items: [] }),
       ({ pathname, searchParams: q }) => {
@@ -204,17 +256,23 @@ describe('complete web exports', () => {
           return json({ data: [{ id: 'personal', name: 'Work', secrets: ['private'] }], next_cursor: 'next+/=' });
         }
         if (q.get('archived') === 'true') return json({ data: [{ id: 'old', name: 'Earlier' }] });
-        return json({ data: [{ id: 'new', environmentConfigId: 'personal', name: 'Current', preview: 'private' }] });
+        return json({ data: [{ id: 'new', environments: [{ environmentId: 'personal' }], name: 'Current', preview: 'private' }] });
       });
-    const client = await createOpenAIClient(new AbortController().signal);
+    const client = await createOpenAIClient(new AbortController().signal, { cloudThreads: true });
     const result = await client.list('codex');
     expect(result.warnings).toEqual([]);
     expect(result.rows.map((r) => r.id)).toEqual(['personal', 'shared', 'new', 'old']);
     expect(result.rows[2]).toMatchObject({ environment: { title: 'Work' }, cloudThread: true, archived: false });
     expect(result.rows[3].archived).toBe(true);
     expect(JSON.stringify(result)).not.toMatch(/private/);
-    for (const { url, init } of calls.filter(({ url }) => url.pathname.startsWith('/api/codex-cloud/'))) {
-      expect(url.origin).toBe('https://chatgpt.com');
+    const cloud = calls.filter(({ url }) => url.pathname.startsWith('/api/codex-cloud/') || url.origin === cloudOrigin);
+    expect(cloud.filter(({ url }) => url.origin === cloudOrigin).map(({ url }) => url.searchParams.get('archived')))
+      .toEqual(['false', 'true']);
+    for (const { url, init } of cloud) {
+      const picker = url.pathname === '/api/codex-cloud/v1/environment-configs';
+      expect(url.origin).toBe(picker ? 'https://chatgpt.com' : cloudOrigin);
+      expect(init.credentials).toBe(picker ? 'include' : 'omit');
+      if (!picker) expect(url.pathname).toBe('/v1/threads');
       expect(init).toMatchObject({ method: 'GET', redirect: 'error',
         headers: { Authorization: 'Bearer fake-token', 'ChatGPT-Account-Id': 'workspace' } });
     }
@@ -229,7 +287,7 @@ describe('complete web exports', () => {
       if (q.get('archived') === 'true') return json({ data: [] });
       return json({ data: [{ id: 'ok' }], nextCursor: 'opaque' });
     });
-    const client = await createOpenAIClient(new AbortController().signal);
+    const client = await createOpenAIClient(new AbortController().signal, { cloudThreads: true });
     const result = await client.list('all');
     expect(result.codexNotice).toBe('');
     expect(result.rows.map((row) => row.id)).toEqual(['ok', 'libfile_ok']);
@@ -241,7 +299,7 @@ describe('complete web exports', () => {
 
   it('returns an empty Codex list after all task lists succeed and retains its coverage note', async () => {
     const calls = mock(({ pathname }) => pathname.endsWith('/environments') ? json([]) : json({ items: [] }));
-    const client = await createOpenAIClient(new AbortController().signal);
+    const client = await createOpenAIClient(new AbortController().signal, { cloudThreads: true });
     const result = await client.list('codex');
     expect(result.rows).toEqual([]);
     expect(result.codexNotice).toContain('No Codex cloud tasks');
@@ -257,7 +315,7 @@ describe('complete web exports', () => {
       if (pathname.endsWith('/environments')) return json([]);
       return json({ items: [] });
     });
-    const client = await createOpenAIClient(new AbortController().signal);
+    const client = await createOpenAIClient(new AbortController().signal, { cloudThreads: true });
     const result = await client.list('all');
     expect(result.rows.map((row) => row.id)).toEqual(['chat']);
     expect(result.codexNotice).toBe('');
@@ -274,7 +332,7 @@ describe('complete web exports', () => {
       if (searchParams.get('is_archived') === 'false') return json({ items: [null, { id: '../invalid' }, { id: 'good' }] });
       return json({ items: [] });
     });
-    const client = await createOpenAIClient(new AbortController().signal);
+    const client = await createOpenAIClient(new AbortController().signal, { cloudThreads: true });
     const { rows, warnings } = await client.list('all');
     expect(rows.map((row) => row.id)).toEqual(['good', 'libfile_123']);
     expect(warnings).toContain('Skipped 2 unrecognized web items.');
@@ -310,7 +368,7 @@ describe('complete web exports', () => {
         default: throw new Error('Unexpected request');
       }
     });
-    const client = await createOpenAIClient(new AbortController().signal);
+    const client = await createOpenAIClient(new AbortController().signal, { cloudThreads: true });
     const { rows, warnings } = await client.list('all');
     expect(rows.map((row) => row.source + ':' + row.id)).toEqual([
       'chatgpt:shared', 'codex:shared', 'project:g-p-alpha', 'project:g-p-beta',
@@ -482,7 +540,8 @@ describe('complete web exports', () => {
     const client = await createOpenAIClient(new AbortController().signal);
     for (address of [path + '&file_id=file_a', path + '&token=private', path + '#x', path.replace('file_a/', 'file_b/'),
       path.replace('=file_a', '=file_b'), path.replace('file_a/', 'file_a%2Fb/'), path.replace('files/', 'files/../files/'),
-      path.replace('project-content', 'other'), 'https://chatgpt.com.example.org' + path,
+      path.replace('project-content', 'other'), '/api/library/files/libfile_a/download?file_id=file_a',
+      '/api/library/files/libfile_b/download', 'https://chatgpt.com.example.org' + path,
       'https://x@chatgpt.com' + path, '//chatgpt.com' + path, 'http://chatgpt.com' + path]) {
       const failure = await client.download({ id: 'file_a', libraryId: 'libfile_a' }).catch((e) => e);
       expect(failure).toMatchObject({ stage: 'content' });
@@ -526,6 +585,57 @@ describe('complete web exports', () => {
     expect(calls.at(-1).init).toMatchObject({ headers: {}, credentials: 'omit' });
   });
 
+  it('can recover a refused file from the direct Library download while rejecting mismatched or unnamed responses', async () => {
+    let named = true;
+    const calls = mock(({ pathname }) => {
+      if (pathname === '/api/library/files/libfile_js/download') {
+        return new Response('let x;', { headers: named ? { 'content-disposition': 'attachment; filename="file.js"' } : {} });
+      }
+      if (pathname.endsWith('/project-content')) return json({}, 415);
+      return json({ file_size_bytes: 6, download_url: '/api/library/files/libfile_js/project-content?file_id=file_js',
+        content_url: '/api/library/files/libfile_other/download' });
+    });
+    const client = await createOpenAIClient(new AbortController().signal);
+    const request = { id: 'file_js', libraryId: 'libfile_js', name: 'file.js' };
+    const result = await client.download(request);
+    expect(result.source).toBe('library');
+    expect(new TextDecoder().decode(result.content)).toBe('let x;');
+    expect(calls.at(-1).init).toMatchObject({ redirect: 'error', headers: { Authorization: 'Bearer fake-token' } });
+    expect(calls.some(({ url }) => url.pathname.endsWith('/libfile_other/download'))).toBe(false);
+    named = false;
+    await expect(client.download(request)).rejects.toMatchObject({ stage: 'content' });
+  });
+
+  it('rejects a converted inline preview and only tries it with an independent original byte count', async () => {
+    let previews = 0;
+    const calls = mock(({ pathname, searchParams: q }) => {
+      if (pathname.includes('/estuary/content')) return new Response('abc');
+      if (q.get('inline') === 'true') {
+        previews++;
+        return json({ file_size_bytes: 3, download_url: '/estuary/content?id=file_a' });
+      }
+      return json({}, 404);
+    });
+    const client = await createOpenAIClient(new AbortController().signal);
+    const file = { id: 'file_a', conversationId: 'chat', name: 'sample.js' };
+    await expect(client.download(file)).rejects.toMatchObject({ status: 404 });
+    expect(previews).toBe(0);
+    await expect(client.download({ ...file, sizeBytes: 10 })).rejects.toMatchObject({ stage: 'validation' });
+    const saved = await client.download({ ...file, sizeBytes: 3 });
+    expect(new TextDecoder().decode(saved.content)).toBe('abc');
+    expect(calls.at(-1).init).toMatchObject({ headers: {}, credentials: 'omit' });
+  });
+
+  it('reports a refused bare reference once and never guesses the native ID', async () => {
+    const calls = mock(() => json({ detail: 'private' }, 422));
+    const client = await createOpenAIClient(new AbortController().signal);
+    const failure = await client.download({ id: '01a23bc456de789', conversationId: 'chat' }).catch((e) => e);
+    expect(failure).toMatchObject({ status: 422, stage: 'lookup' });
+    expect(failure.message).toContain('short file reference');
+    expect(failure.message).not.toMatch(/private|01a23bc456de789/);
+    expect(calls).toHaveLength(2);
+  });
+
   it('accepts named bytes on an explicit file download after a preview fails', async () => {
     mock(({ searchParams }) => searchParams.get('download_intent') === 'true'
       ? new Response('int x;', { headers: { 'content-disposition': 'attachment; filename=main.c' } }) : json({}, 415));
@@ -567,7 +677,7 @@ describe('complete web exports', () => {
 
   it('makes no further requests after sign-out on an optional list or file request', async () => {
     const calls = mock(({ pathname }) => pathname.endsWith('/conversations') ? json({ items: [{ id: 'chat1' }] }) : json({}, 401));
-    const client = await createOpenAIClient(new AbortController().signal);
+    const client = await createOpenAIClient(new AbortController().signal, { cloudThreads: true });
     const { rows, warnings } = await client.list('all');
     expect(rows.length).toBe(1);
     expect(warnings.join(' ')).toMatch(/401.*not requested/);

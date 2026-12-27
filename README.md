@@ -10,6 +10,7 @@ Open **ChatGPT & Codex** at the top of the panel. This opens a separate tab and 
 
 - Keep a signed-in ChatGPT tab open. Choose **All web data → Export everything** for a fresh backup including saved memories, or **Load history** for more control. This combines active and archived ChatGPT chats, project chats, project instructions and files, Codex cloud tasks, Library files and generated images.
 - **ChatGPT** and **Codex cloud** let you export one source. You can also load one chat or task by link, or use the tab where you opened the panel.
+- **Include Codex Cloud threads** uses optional access to `codex-cloud-backend.chatgpt.com` with your ChatGPT session. Turn this off to skip the thread service while keeping dashboard tasks and environments.
 - **Open ChatGPT files** reads a data export ZIP or conversation JSON files offline. **Open export folder** reads an extracted export.
 - **Local Codex** reads session JSONL files from the CLI, IDE or desktop app. Add the `sessions` and `archived_sessions` folders separately. Use **Add project folder…** for the full source tree on disk.
 - **[Verify a backup](docs/OPENAI.md#verify-a-backup)** checks all ZIP parts on your computer. Compare the saved originals with a local folder or with a fresh read of the signed-in workspace. Save just the counts to share a diagnostic report.
