@@ -75,6 +75,9 @@ describe('backup verification', () => {
   it('rejects invalid file metadata and never copies input strings to counts', async () => {
     const { manifest } = await fixture();
     manifest.warnings = { length: 'private' };
+    manifest.failures[0].files[0].addressCategory = 'chatgpt-estuary';
+    expect(verify.inventory(manifest).summary.addressCategories).toEqual({ 'chatgpt-estuary': 1 });
+    manifest.failures[0].files[0].addressCategory = 'private';
     expect(JSON.stringify(verify.inventory(manifest).summary)).not.toContain('private');
     manifest.saved[0].files[0].bytes = 'private';
     expect(() => verify.inventory(manifest)).toThrow('metadata');

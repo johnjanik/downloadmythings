@@ -47,6 +47,26 @@ async function archive(rows, client, settings = options) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('files and artifacts on every visible branch', () => {
+  it('uses explicit stored IDs over reference labels and keeps genuine path versions separate', () => {
+    const mapping = {
+      start: node(null, 'assistant', '[code](sandbox:/mnt/data/my%20code.py)', { metadata: {
+        generated_files: [{ file_id: 'short-label', asset_pointer: 'sediment://file_script',
+          name: 'my code.py', url: 'sandbox:/mnt/data/my%20code.py' }],
+        content_references: [
+          { file_id: 'citation', name: 'document.pdf', data: { file_id: 'file-doc' } },
+          { file_id: 'no-alternate' }
+        ]
+      } }),
+      other: node('start', 'assistant', '[changed](sandbox:/mnt/data/my%20code.py)')
+    };
+    expect(assets.collect(row, { mapping }, options)).toMatchObject([
+      { id: 'file_script', messageId: 'start', sandboxPath: '/mnt/data/my code.py' },
+      { id: 'file-doc', name: 'document.pdf' },
+      { id: 'no-alternate' },
+      { kind: 'sandbox', messageId: 'other', sandboxPath: '/mnt/data/my code.py' }
+    ]);
+  });
+
   it('finds typed files, deduplicates references and uses edited Canvas text', () => {
     const data = chat();
     const extra = { metadata: { attachments: [{ name: 'private', id: 'file-secret' }] } };

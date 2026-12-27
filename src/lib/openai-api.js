@@ -3,6 +3,7 @@
 if (typeof module !== 'undefined' && module.exports) {
   Object.assign(globalThis, require('./i18n.js'));
   globalThis.openAIHistory = require('./openai-history.js');
+  globalThis.openAIContentPath = require('./openai-content.js');
 }
 
 var DMT_CHATGPT_ORIGIN = 'https://chatgpt.com';
@@ -44,9 +45,10 @@ async function openAIGet(path, headers, signal, binary = false, cookies = !binar
 // Never put response bodies, URLs or authentication information into errors.
 async function openAIGetOnce(path, headers, signal, binary, cookies) {
   const external = binary && path.startsWith('https://files.oaiusercontent.com/');
-  if (!external && path !== '/api/auth/session' && !path.startsWith('/backend-api/')) {
-    throw new Error(t('Invalid chat or task address.'));
-  }
+  const pathname = path.split('?', 1)[0];
+  const valid = binary ? external || openAIContentPath(pathname) === pathname
+    : path === '/api/auth/session' || path.startsWith('/backend-api/');
+  if (!valid) throw new Error(t('Invalid chat or task address.'));
   const request = new AbortController();
   const stop = () => request.abort();
   if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
@@ -240,21 +242,58 @@ async function createOpenAIClient(signal) {
 
   // Keep a non-identifying diagnostic category when no link is usable.
   // Never log the hostname, path, query or a signed address.
-  function contentAddress(info) {
+  function contentAddresses(info) {
+    const paths = new Set();
     let category = 'invalid';
     for (const address of [info.download_url, info.content_url]) {
       if (typeof address !== 'string' || !address) continue;
+      // Reject ambiguous forms before URL resolves dot segments or slashes.
+      if (address.trim() !== address || address.startsWith('//') || /[\\\x00-\x1f]/.test(address) ||
+          /(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i.test(address.split(/[?#]/, 1)[0])) continue;
       let url;
       try { url = new URL(address, DMT_CHATGPT_ORIGIN); } catch (error) { continue; }
       if (url.protocol !== 'https:' || url.username || url.password || url.port) continue;
-      if (url.origin === DMT_CHATGPT_ORIGIN && url.pathname === '/backend-api/estuary/content') return url.pathname + url.search;
-      if (url.origin === 'https://files.oaiusercontent.com') return url.href;
-      if (url.origin === DMT_CHATGPT_ORIGIN) category = 'chatgpt-path';
+      if (url.origin === DMT_CHATGPT_ORIGIN) {
+        const path = openAIContentPath(url.pathname);
+        if (path) paths.add(path + url.search);
+        else if (/^\/(?:(?:backend-api|__codex-api)\/)?estuary\//.test(url.pathname)) category = 'chatgpt-estuary';
+        else if (url.pathname.startsWith('/backend-api/files/')) category = 'chatgpt-files';
+        else if (url.pathname.startsWith('/backend-api/')) category = 'chatgpt-api';
+        else category = 'chatgpt-path';
+      } else if (url.origin === 'https://files.oaiusercontent.com') paths.add(url.href);
       else if (url.hostname.endsWith('.oaiusercontent.com')) category = 'other-file-host';
       else if (/^oaisdmntpr[a-z0-9]+\.blob\.core\.windows\.net$/.test(url.hostname)) category = 'regional-storage';
       else category = 'other-host';
     }
+    if (paths.size) return paths;
     throw Object.assign(new Error(t('Unsupported file download address.')), { addressCategory: category });
+  }
+
+  function checkedFile(result, info, file, candidate) {
+    const mime = result.mime || info.mime_type || file.mime;
+    const name = info.file_name || file.name;
+    const bytes = result.content;
+    if (!bytes.length && info.file_size_bytes !== 0) throw new Error(t('Received an empty file.'));
+    if (Number.isSafeInteger(info.file_size_bytes) && info.file_size_bytes >= 0 && info.file_size_bytes !== bytes.length) {
+      throw new Error(t('Downloaded size differs from the file metadata.'));
+    }
+    if (mime?.startsWith('text/html') && !info.mime_type?.startsWith('text/html') && !/\.html?$/i.test(name)) {
+      throw new Error(t('Received a web page instead of the file.'));
+    }
+    if ((/\.pdf$/i.test(name) || mime === 'application/pdf') &&
+        !new TextDecoder().decode(bytes.subarray(0, 1024)).includes('%PDF-')) {
+      throw new Error(t('The response was not a PDF.'));
+    }
+    if (mime?.startsWith('application/json') && !/\.json$/i.test(name) && info.mime_type !== 'application/json' &&
+        bytes.length < 65536) {
+      let envelope;
+      try { envelope = JSON.parse(new TextDecoder().decode(bytes)); } catch (error) { /* the file may have an inaccurate MIME type */ }
+      if (envelope?.error || envelope?.status === 'error' || envelope?.detail) {
+        throw new Error(t('Received an error response instead of the file.'));
+      }
+    }
+    return { ...result, name, mime, source: candidate.includes('content_url') ? 'library'
+      : candidate.includes('interpreter') ? 'sandbox' : 'file' };
   }
 
   async function download(file) {
@@ -264,34 +303,25 @@ async function createOpenAIClient(signal) {
       let stage = 'lookup';
       try {
         const info = await fileRequest('/backend-api/' + candidate, stage, context);
-        const address = info?.download_url || info?.content_url;
-        if (info?.status === 'error' || typeof address !== 'string' || !address) {
+        if (info?.status === 'error' || ![info?.download_url, info?.content_url].some((value) => typeof value === 'string' && value)) {
           throw new Error(t('File unavailable or expired.'));
         }
         stage = 'content';
-        const result = await fileRequest(contentAddress(info), stage);
-        stage = 'validation';
-        const mime = result.mime || info.mime_type || file.mime;
-        const name = info.file_name || file.name;
-        const bytes = result.content;
-        if (!bytes.length && info.file_size_bytes !== 0) throw new Error(t('Received an empty file.'));
-        if (mime?.startsWith('text/html') && !info.mime_type?.startsWith('text/html') && !/\.html?$/i.test(name)) {
-          throw new Error(t('Received a web page instead of the file.'));
-        }
-        if ((/\.pdf$/i.test(name) || mime === 'application/pdf') &&
-            !new TextDecoder().decode(bytes.subarray(0, 1024)).includes('%PDF-')) {
-          throw new Error(t('The response was not a PDF.'));
-        }
-        if (mime?.startsWith('application/json') && !/\.json$/i.test(name) && info.mime_type !== 'application/json' &&
-            bytes.length < 65536) {
-          let envelope;
-          try { envelope = JSON.parse(new TextDecoder().decode(bytes)); } catch (error) { /* the file may have an inaccurate MIME type */ }
-          if (envelope?.error || envelope?.status === 'error' || envelope?.detail) {
-            throw new Error(t('Received an error response instead of the file.'));
+        // A supported download URL can still return an error (e.g. 415).
+        // Try a distinct content URL from the same lookup before re-resolving.
+        let refused;
+        for (const address of contentAddresses(info)) {
+          stage = 'content';
+          try {
+            const result = await fileRequest(address, stage);
+            stage = 'validation';
+            return checkedFile(result, info, file, candidate);
+          } catch (error) {
+            if (signal.aborted || error.status === 429 || stopped || fileLimit) throw error;
+            refused = error;
           }
         }
-        return { ...result, name, mime, source: candidate.includes('content_url') ? 'library'
-          : candidate.includes('interpreter') ? 'sandbox' : 'file' };
+        throw refused;
       } catch (error) {
         if (signal.aborted) throw error;
         error.stage = error.stage || stage;

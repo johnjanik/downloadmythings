@@ -53,7 +53,9 @@ The selection is local. The exporter matches source and ID against the current l
 
 A `lookup` error means the service did not provide a usable file link. A `content` error concerns the file transfer, and `validation` means the response failed a file check. `not-requested` means an earlier session failure or rate limit prevented a request. A 403 indicates refusal and a 404 can indicate an expired or unavailable file. The extension cannot restore deleted files or content the service no longer returns. Never paste credentials into the extension.
 
-If a preview link cannot be used, the exporter also tries a supported alternative supplied by ChatGPT and can request an explicit download. An unsupported address remains a missing reference. New manifests give a broad address category for diagnosis without storing the signed link.
+If ChatGPT provides two approved file links, the exporter can try the second when the first fails or returns invalid bytes. It recognizes the content, proxy and public file routes on ChatGPT and checks the byte count when the lookup supplies it. It can also request an explicit download. Unsupported addresses remain missing references. The manifest records a broad address category for diagnosis without storing the signed link.
+
+When a generated file has both a sandbox path and a stored file ID, the exporter can use that ID if the sandbox link fails. It keeps separate versions from different messages. A matching filename in another chat or in the Library cannot establish that the bytes are the same.
 
 ## Import a ChatGPT data export offline
 

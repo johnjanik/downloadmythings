@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added support for additional ChatGPT file links in both direct downloads and the tab reader. A failed or truncated response can fall back to a second approved link. The exporter also uses stored file IDs supplied alongside short references or sandbox paths.
+
 - **All web data** now shows how many items came from each source. An empty Codex task list is shown separately from request errors. Reloading an empty Codex list clears any previously loaded tasks.
 
 - Added local verification of ChatGPT and Codex ZIP parts against the manifest, including original file hashes, PDF markers and a separate inventory of ZIP attachment filenames. Compare with a local source folder or the current web workspace and save a counts-only report.
