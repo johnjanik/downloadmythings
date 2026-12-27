@@ -46,7 +46,8 @@ var openAIVerify = (function () {
           const reason = Number.isInteger(file.status) && file.status >= 100 && file.status <= 599 ? stage + ' HTTP ' + file.status
             : file.addressCategory || file.message === 'Unsupported file download address.' ? 'Unsupported file download address' : stage;
           errors.set(reason, (errors.get(reason) || 0) + 1);
-          if (['invalid', 'chatgpt-path', 'regional-storage', 'other-file-host', 'other-host'].includes(file.addressCategory)) {
+          if (['invalid', 'chatgpt-path', 'chatgpt-estuary', 'chatgpt-files', 'chatgpt-api',
+            'regional-storage', 'other-file-host', 'other-host'].includes(file.addressCategory)) {
             addressCategories.set(file.addressCategory, (addressCategories.get(file.addressCategory) || 0) + 1);
           }
           continue;

@@ -129,7 +129,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     chrome.tabs.query({ url: 'https://chatgpt.com/*' }, (tabs) => {
       const tab = tabs?.find((item) => item.active) || tabs?.[0];
       if (chrome.runtime.lastError || !tab) return sendResponse(null);
-      injectContentScripts(tab.id, ['lib/openai-tab.js']).then(
+      injectContentScripts(tab.id, ['lib/openai-content.js', 'lib/openai-tab.js']).then(
         () => sendResponse(tab.id),
         () => sendResponse(null)
       );

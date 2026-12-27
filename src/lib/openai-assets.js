@@ -165,21 +165,37 @@ var openAIAssets = (function () {
   function collect(row, data, options = {}) {
     const files = [];
     const seen = new Set();
+    const linkedPaths = new Set();
     function add(file) {
-      const key = file.id || (file.sandboxPath && file.messageId + ':' + file.sandboxPath);
-      if (key && seen.has(key)) return;
-      if (key) seen.add(key);
+      // Structured attachments are read before links in the same answer.
+      // A known ID can resolve that precise link even if the sandbox expired.
+      // Keep separate versions in other messages and distinct stored IDs.
+      if (file.id && seen.has(file.id)) return;
+      if (file.sandboxPath && file.messageId) {
+        const path = file.messageId + ':' + file.sandboxPath;
+        if (!file.id && linkedPaths.has(path)) return;
+        linkedPaths.add(path);
+      }
+      if (file.id) seen.add(file.id);
       files.push(file);
     }
 
+    const nativeId = (value) => typeof value === 'string' && /^(?:file[-_]|libfile_)[\w-]+$/.test(value);
     function stored(file, kind, context) {
       if (!file) return;
       const pointer = /^(?:sediment|file-service):\/\/([\w-]+)(?:[?#].*)?$/.exec(text(file.asset_pointer) || text(file.pointer));
       const libraryId = text(file.library_file_id) || text(file.library_id);
-      const id = text(file.file_id) || text(file.fileId) || pointer?.[1] || text(file.id) || libraryId;
-      const name = text(file.name) || text(file.file_name) || text(file.filename) || text(file.fileName);
+      // Some references carry a short citation or widget ID together with
+      // a real file pointer. Prefer the latter. Never invent an ID prefix.
+      const ids = [text(file.file_id), text(file.fileId), pointer?.[1], text(file.id), libraryId];
+      const id = ids.find(nativeId) || ids.find(Boolean);
       const extracted = text(file.extracted_text) || text(file.extracted_content);
-      const path = text(file.sandbox_path);
+      let path = text(file.sandbox_path);
+      if (!path && kind === 'generated' && context.messageId && text(file.url).startsWith('sandbox:/mnt/data/')) {
+        path = file.url.slice('sandbox:'.length);
+        try { path = decodeURIComponent(path); } catch (error) { /* keep literal percent signs */ }
+      }
+      const name = text(file.name) || text(file.file_name) || text(file.filename) || text(file.fileName) || path.split('/').pop();
       if (id || name || file.asset_pointer || path) add({ kind, id, name, libraryId, extracted, sandboxPath: path,
         mime: file.mime_type || file.mimeType, ...context });
     }
@@ -191,6 +207,12 @@ var openAIAssets = (function () {
       }
       for (const file of array(item.metadata?.generated_files)) stored(file, 'generated', context);
       for (const file of array(item.metadata?.content_references)) {
+        // A nested file descriptor may be the only place with a usable
+        // ID. Keep the outer path and title for that same reference.
+        if (nativeId(file?.data?.file_id) && !nativeId(file.file_id) && !file.asset_pointer && !file.library_file_id) {
+          stored({ ...file, ...file.data }, kind, context);
+          continue;
+        }
         if (file?.file_id || file?.library_file_id || file?.sandbox_path) stored(file, kind, context);
         if (file?.data?.file_id) stored(file.data, kind, context);
       }

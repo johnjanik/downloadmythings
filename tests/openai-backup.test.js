@@ -39,6 +39,32 @@ async function backup(rows, client, options = {}) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('full web backups', () => {
+  it('recovers a sandbox link by its explicit file ID and reuses the original across the Library and chat', async () => {
+    const chat = inputs.chat();
+    chat.mapping.user.message.metadata.attachments = [];
+    chat.mapping.user.message.content.parts = ['Question'];
+    chat.mapping.answer.message.content.parts = ['[Source](sandbox:/mnt/data/main.c)'];
+    chat.mapping.answer.message.metadata = { content_references: [
+      { file_id: 'reference', sandbox_path: '/mnt/data/main.c', data: { file_id: 'file-source', name: 'main.c' } }
+    ] };
+    const calls = [];
+    const client = await webClient(({ pathname }) => {
+      calls.push(pathname);
+      if (pathname.endsWith('/interpreter/download')) return json({}, 404);
+      if (pathname.endsWith('/files/download/file-source')) return json({ download_url: '/estuary/decryption_proxy?token=very-private' });
+      if (pathname.endsWith('/estuary/decryption_proxy')) return new Response('int main() {}');
+      return json(chat);
+    });
+    const { zip, manifest } = await backup([{ source: 'chatgpt', id: 'chat1', title: 'Code' },
+      { source: 'file', id: 'file-source', title: 'main.c', libraryId: 'libfile_source' }], client);
+    expect(calls.filter((path) => path.endsWith('/interpreter/download'))).toHaveLength(1);
+    expect(manifest.saved[0].files).toHaveLength(1);
+    expect(manifest.files.missing).toBe(0);
+    expect(manifest.counts.originals).toBe(1);
+    expect(manifest.saved[1].files[0].reused).toBe(true);
+    expect(await zip.file(manifest.saved[1].path).async('string')).toBe('int main() {}');
+  });
+
   it('recovers refused file bytes across a 483-item export, keeping real originals separate from snippets', async () => {
     const types = { pdf: '%PDF-1.7\n%fixture\n%%EOF', md: '# Example', tex: '\\documentclass{article}',
       py: 'print(1)', c: 'int main() {}', swift: 'print("Swift")', zip: 'PK\u0003\u0004' };
@@ -59,8 +85,13 @@ describe('full web backups', () => {
         return json(chat);
       }
       if (pathname.includes('/gizmos/')) return json({ gizmo: { instructions: 'Instructions' }, files: [] });
-      if (pathname.includes('/files/download/')) return signed(pathname.split('/').pop());
-      if (pathname === '/backend-api/estuary/content') {
+      if (pathname.includes('/files/download/')) {
+        const id = pathname.split('/').pop();
+        const routes = ['/backend-api/estuary/content', '/estuary/decryption_proxy', 'estuary/content/',
+          '/backend-api/estuary/public_content/enc/fixture'];
+        return json({ download_url: routes[Number(id.slice(5)) % routes.length] + '?id=' + id + '&sig=very-private' });
+      }
+      if (pathname.startsWith('/backend-api/estuary/')) {
         expect(init.headers).toEqual({});
         if (init.credentials === 'omit') {
           refusals++;

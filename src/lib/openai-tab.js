@@ -14,7 +14,7 @@
       port.onMessage.removeListener(read);
       try {
         const url = new URL(path, location.origin);
-        const binary = url.pathname === '/backend-api/estuary/content';
+        const binary = openAIContentPath(url.pathname) === url.pathname;
         const resolver = /^\/backend-api\/(?:files\/(?:download\/[\w-]+|[\w-]+\/download|library\/files\/[\w-]+\/content_url)|conversation\/[\w-]+\/interpreter\/download)$/;
         if (url.origin !== 'https://chatgpt.com' || url.username || url.password ||
             (!binary && !resolver.test(url.pathname))) throw new Error();

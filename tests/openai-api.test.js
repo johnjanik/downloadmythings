@@ -325,10 +325,67 @@ describe('complete web exports', () => {
     await expect(client.download({ id: '../bad' })).rejects.toThrow('invalid');
     expect(calls.length).toBe(1);
     for (url of ['https://secret@chatgpt.com/backend-api/estuary/content', '//evil.test/backend-api/estuary/content',
+      '//chatgpt.com/estuary/content', 'https://chatgpt.com.example.org/backend-api/estuary/decryption_proxy?token=private',
+      '/backend-api/estuary/decryption_proxy/extra', '/estuary/content-other', '/backend-api/estuary/public_content/enc/a%2Fb',
+      '/backend-api/estuary/public_content/enc/', '/estuary/public_content/enc/x/other',
+      'https://chatgpt.com:8443/estuary/content', '/api/../estuary/content', '/api/%2E%2e/estuary/content',
       'http://chatgpt.com/backend-api/estuary/content', '/api/auth/session', '/backend-api/conversation/other', null]) {
       await expect(client.download({ id: 'file_1' })).rejects.toThrow(/Unsupported|unavailable/);
     }
     expect(calls.slice(1).every(({ url }) => url.pathname === '/backend-api/files/download/file_1')).toBe(true);
+  });
+
+  it('normalizes supported same-site delivery links while preserving signed parameters and withholding credentials', async () => {
+    const query = '?token=test%2F%2B%3D&x=1+2&x=3';
+    let link;
+    const calls = mock(({ pathname }) => pathname.includes('/files/download/')
+      ? json({ download_url: link + query }) : new Response('original'));
+    const client = await createOpenAIClient(new AbortController().signal);
+    for (const [url, expected] of [
+      ['https://chatgpt.com/backend-api/estuary/decryption_proxy', 'decryption_proxy'],
+      ['/estuary/decryption_proxy', 'decryption_proxy'],
+      ['/__codex-api/estuary/content', 'content'],
+      ['estuary/content/', 'content/'],
+      ['/backend-api/estuary/public_content/enc/abc-123_X', 'public_content/enc/abc-123_X']
+    ]) {
+      link = url;
+      const result = await client.download({ id: 'file-a' });
+      expect(new TextDecoder().decode(result.content)).toBe('original');
+      const { url: target, init } = calls.at(-1);
+      expect(target.href).toBe('https://chatgpt.com/backend-api/estuary/' + expected + query);
+      expect(init).toMatchObject({ method: 'GET', credentials: 'omit', headers: {}, redirect: 'error' });
+      expect(JSON.stringify(result)).not.toMatch(/token=|estuary/);
+    }
+  });
+
+  it('tries the alternate link when the first content is truncated and does not accept an incomplete original', async () => {
+    let truncated = false;
+    mock(({ pathname }) => {
+      if (pathname.endsWith('/estuary/content')) return new Response('sm');
+      if (pathname.endsWith('/decryption_proxy')) return new Response(truncated ? 'sma' : 'small');
+      return json({ file_size_bytes: 5, download_url: '/estuary/content?id=file-a', content_url: '/estuary/decryption_proxy?token=secret' });
+    });
+    const client = await createOpenAIClient(new AbortController().signal);
+    expect(new TextDecoder().decode((await client.download({ id: 'file-a' })).content)).toBe('small');
+    truncated = true;
+    await expect(client.download({ id: 'file-b' })).rejects.toMatchObject({ stage: 'validation' });
+  });
+
+  it('uses the second approved URL after HTTP 415, but stops both routes on a rate limit', async () => {
+    let status = 415;
+    const calls = mock(({ pathname }) => {
+      if (pathname.endsWith('/estuary/content')) {
+        return new Response(null, { status, headers: { 'Retry-After': '300' } });
+      }
+      if (pathname.endsWith('/decryption_proxy')) return new Response('const i = 1;');
+      return json({ download_url: '/backend-api/estuary/content?id=file-a', content_url: '/estuary/decryption_proxy?token=secret' });
+    });
+    const client = await createOpenAIClient(new AbortController().signal);
+    const file = await client.download({ id: 'file-a', name: 'a.js' });
+    expect(new TextDecoder().decode(file.content)).toBe('const i = 1;');
+    status = 429;
+    await expect(client.download({ id: 'file-b' })).rejects.toMatchObject({ status: 429, stage: 'content' });
+    expect(calls.filter(({ url }) => url.pathname.endsWith('/decryption_proxy'))).toHaveLength(1);
   });
 
   it('requests the original or an alternate supported address without following unsafe links', async () => {

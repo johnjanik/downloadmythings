@@ -38,6 +38,12 @@ const path = require('node:path');
       if (url.pathname === '/backend-api/files/download/file_123') {
         return route.fulfill({ json: { download_url: '/backend-api/estuary/content?id=file_123&sig=fixture' } });
       }
+      if (url.pathname === '/backend-api/files/download/file_456') {
+        return route.fulfill({ json: { download_url: '/estuary/decryption_proxy?token=sample%2B%2F%3D' } });
+      }
+      if (url.pathname === '/backend-api/estuary/decryption_proxy' && url.search === '?token=sample%2B%2F%3D') {
+        return route.fulfill({ body: '\\section{Sample}', contentType: 'application/x-tex' });
+      }
       if (url.pathname === '/backend-api/estuary/content') return route.fulfill({ body: bytes, contentType: 'application/pdf' });
       return route.abort();
     });
@@ -46,13 +52,15 @@ const path = require('node:path');
     const result = await app.evaluate(async () => {
       const client = await createOpenAIClient(new AbortController().signal);
       const file = await client.download({ id: 'file_123', name: 'notes.pdf' });
-      return sha256Hex(file.content);
+      const tex = await client.download({ id: 'file_456', name: 'notes.tex' });
+      return [await sha256Hex(file.content), new TextDecoder().decode(tex.content)];
     });
-    assert.equal(result, require('node:crypto').createHash('sha256').update(bytes).digest('hex'));
+    assert.deepEqual(result, [require('node:crypto').createHash('sha256').update(bytes).digest('hex'), '\\section{Sample}']);
     assert.deepEqual(received, [
-      ['/backend-api/files/download/file_123', 'Bearer test-only'], ['/backend-api/estuary/content', undefined]
+      ['/backend-api/files/download/file_123', 'Bearer test-only'], ['/backend-api/estuary/content', undefined],
+      ['/backend-api/files/download/file_456', 'Bearer test-only'], ['/backend-api/estuary/decryption_proxy', undefined]
     ]);
-    console.log('PASS refused extension requests retried in a ChatGPT tab, PDF content and authentication verified');
+    console.log('PASS refused extension requests retried in a ChatGPT tab, PDF and TeX content and authentication verified');
   } finally {
     await context.close();
     fs.rmSync(root, { recursive: true, force: true });
