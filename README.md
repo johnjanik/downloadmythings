@@ -198,6 +198,7 @@ tests/               unit tests (Vitest) and an end-to-end smoke test
 | --- | --- |
 | `npm run build` | Build `dist/chrome` and `dist/firefox` |
 | `npm run package` | Build and also write a release ZIP for each browser |
+| `npm run package:next` | Start a new version by increasing the patch number once and packaging both browsers |
 | `npm run check` | Syntax, missing-file and remote-resource checks |
 | `npm run i18n` | How complete each translation is; `-- --check de` checks one language in full |
 | `npm test` | Unit tests |

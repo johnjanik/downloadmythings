@@ -47,7 +47,7 @@ var openAIVerify = (function () {
             : file.addressCategory || file.message === 'Unsupported file download address.' ? 'Unsupported file download address' : stage;
           errors.set(reason, (errors.get(reason) || 0) + 1);
           if (['invalid', 'chatgpt-path', 'chatgpt-estuary', 'chatgpt-files', 'chatgpt-api',
-            'regional-storage', 'other-file-host', 'other-host'].includes(file.addressCategory)) {
+            'chatgpt-library', 'library-id-mismatch', 'regional-storage', 'other-file-host', 'other-host'].includes(file.addressCategory)) {
             addressCategories.set(file.addressCategory, (addressCategories.get(file.addressCategory) || 0) + 1);
           }
           continue;
@@ -83,6 +83,8 @@ var openAIVerify = (function () {
     for (const type of groups) types[type].distinctHashes = distinct(originalFiles.filter((f) => typeOf(f.path) === type));
     const count = (source) => manifest.saved.filter((row) => row.source === source).length;
     const summary = {
+      exporterBuild: typeof manifest.exporterBuild === 'string' && /^[a-f0-9]{12}$/.test(manifest.exporterBuild)
+        ? manifest.exporterBuild : null,
       parts: workspace ? 0 : manifest.parts.length,
       requested: Number.isSafeInteger(manifest.requested) ? manifest.requested : null, saved: manifest.saved.length,
       failed: manifest.failures.length, missingReferences: missing.length, errors: Object.fromEntries(errors),

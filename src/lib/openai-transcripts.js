@@ -111,7 +111,8 @@ var openAITranscripts = (function () {
 
   function codexItem(item, defaultRole, options) {
     if (hidden(item)) return null;
-    const role = item.role || item.author?.role || defaultRole;
+    const role = item.role || item.author?.role ||
+      (item.type === 'userMessage' ? 'user' : item.type === 'agentMessage' ? 'assistant' : defaultRole);
     if (role === 'system' || role === 'developer') return null;
     if (['thoughts', 'reasoning_recap', 'reasoning'].includes(item.content?.content_type)) {
       return options.includeThinking ? { role: 'summary', text: summary(item.content) } : null;
@@ -120,15 +121,17 @@ var openAITranscripts = (function () {
       if (!options.includeThinking) return null;
       return { role: 'summary', text: item.type === 'agent_reasoning' ? text(item.text) : summary(item) };
     }
-    if (item.type === 'message' || !item.type) {
+    if (['message', 'userMessage', 'agentMessage'].includes(item.type) || !item.type) {
       if (!['user', 'assistant'].includes(role) && !(role === 'tool' && options.includeTools)) return null;
-      const body = parts(item.content);
+      const body = item.type === 'agentMessage' ? text(item.text) : parts(item.content);
       // IDE and CLI rollouts also contain context injected as user messages.
       if (role === 'user' && /^\s*(?:<environment_context>|<permissions instructions>|# AGENTS\.md instructions for )/.test(body)) return null;
       return { role, text: body };
     }
     if (!options.includeTools) return null;
     switch (item.type) {
+      case 'commandExecution':
+        return { role: 'tool', text: [text(item.command), text(item.aggregatedOutput)].filter(Boolean).join('\n') };
       case 'function_call':
       case 'custom_tool_call':
         return { role: 'tool', text: [text(item.name), text(item.arguments) || text(item.input)].filter(Boolean).join('\n') };
@@ -174,6 +177,7 @@ var openAITranscripts = (function () {
     // Some task detail responses only expose the current pair of turns.
     // Do not present that as the full history of a multi-turn task.
     let turns = array(data.turns).length ? data.turns : array(data.task?.turns);
+    if (turns.length && data.historyWarning) warnings.push(data.historyWarning);
     if (!turns.length) {
       turns = [data.current_user_turn, data.current_assistant_turn, data.current_diff_task_turn].filter(Boolean);
       if (turns.length) warnings.push([t('Only the current Codex turns were available.'), data.historyWarning].filter(Boolean).join(' '));
@@ -195,7 +199,7 @@ var openAITranscripts = (function () {
           message.turn_id = turn.id;
           message.parent_turn_id = turn.parent;
         }
-        if (options.includeMetadata) message.timestamp = date(item.created_at ?? turn.created_at);
+        if (options.includeMetadata) message.timestamp = date(item.created_at ?? item.startedAtMs ?? turn.created_at);
         record.messages.push(message);
       };
       for (const item of array(turn.input_items)) add(item, 'user');
@@ -267,7 +271,7 @@ var openAITranscripts = (function () {
       record.created_at = date(info?.create_time ?? info?.created_at ?? row.created_at);
       record.updated_at = date(info?.update_time ?? info?.updated_at ?? row.updated_at);
       record.model = text(info?.default_model_slug) || text(info?.model) || null;
-      if (row.source !== 'local') {
+      if (row.source !== 'local' && !row.cloudThread) {
         record.url = 'https://chatgpt.com/' + (row.source === 'codex' ? 'codex/tasks/' : 'c/') + encodeURIComponent(row.id);
       }
     }

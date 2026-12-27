@@ -49,6 +49,19 @@ async function fixture({ change = false, broken = false, omit = false, duplicate
 }
 
 describe('backup verification', () => {
+  it('only includes a valid build ID and known address categories in counts', async () => {
+    const { manifest } = await fixture();
+    manifest.exporterBuild = 'b01d12345678';
+    const file = manifest.failures[0].files[0];
+    file.addressCategory = 'library-id-mismatch';
+    expect(verify.inventory(manifest).summary).toMatchObject({
+      exporterBuild: manifest.exporterBuild, addressCategories: { 'library-id-mismatch': 1 }
+    });
+    manifest.exporterBuild = 'private text';
+    file.addressCategory = 'private address';
+    expect(verify.inventory(manifest).summary).toMatchObject({ exporterBuild: null, addressCategories: {} });
+  });
+
   it('checks parts in any order and separates snippets, embedded archives and originals', async () => {
     const { parts, manifest } = await fixture();
     expect(verify.inventory(manifest).summary.zip).toBeUndefined();

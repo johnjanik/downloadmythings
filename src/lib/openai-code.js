@@ -84,6 +84,23 @@ function openAICodeFiles(files) {
 
   const seen = new Set();
   for (const file of files) {
+    // In Cloud thread items, additions contain the whole body. Updates
+    // contain hunks and cannot supply a missing base file.
+    if (file.change) {
+      const { type, path, diff, move } = file.change;
+      if (type === 'add') save(path, diff);
+      if (type === 'update') {
+        const start = diff.search(/^@@ /m);
+        if (start < 0) save(path);
+        else apply(path, diff.slice(start).split('\n'));
+        if (move) save(move, partial.has(path) ? undefined : sources.get(path));
+      }
+      if (type === 'delete' || move) {
+        sources.delete(path);
+        partial.delete(path);
+      }
+      continue;
+    }
     if (file.kind !== 'diff' || seen.has(file.content)) continue;
     seen.add(file.content);
     const body = file.content.replace(/\r\n/g, '\n');

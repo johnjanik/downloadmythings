@@ -14,12 +14,12 @@
       port.onMessage.removeListener(read);
       try {
         const url = new URL(path, location.origin);
-        const binary = openAIContentPath(url.pathname) === url.pathname;
-        const resolver = /^\/backend-api\/(?:files\/(?:download\/[\w-]+|[\w-]+\/download|library\/files\/[\w-]+\/content_url)|conversation\/[\w-]+\/interpreter\/download)$/;
+        const library = openAILibraryContent(path);
+        const signed = openAIContentPath(url.pathname) === url.pathname;
         if (url.origin !== 'https://chatgpt.com' || url.username || url.password ||
-            (!binary && !resolver.test(url.pathname))) throw new Error();
+            (!signed && !library && !openAIFileResolver(url.pathname))) throw new Error();
         const headers = {};
-        if (!binary) {
+        if (!signed) {
           headers.Authorization = authorization;
           if (account) headers['ChatGPT-Account-Id'] = account;
           if (project) headers['ChatGPT-Project-Id'] = project;
@@ -29,7 +29,10 @@
           referrerPolicy: 'origin', redirect: 'error', signal: controller.signal
         });
         if (!response.ok) return port.postMessage({ status: response.status });
-        if (!binary) return port.postMessage({ info: await response.json() });
+        if (library && !openAINamedFile(response)) throw new Error();
+        if (!signed && !library && !openAINamedFile(response)) {
+          return port.postMessage({ info: await response.json() });
+        }
         // Ports are JSON-only in Chrome. Stream bounded messages, including
         // files larger than Chrome's single-message limit.
         const reader = response.body.getReader();

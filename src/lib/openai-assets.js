@@ -150,14 +150,14 @@ var openAIAssets = (function () {
   function embeddedImages(item, files) {
     const role = item.role || item.author?.role;
     if (openAITranscripts.hidden(item) || ['system', 'developer'].includes(role)) return;
-    if (item.type === 'image_generation_call' && text(item.result)) {
+    if (['image_generation_call', 'imageGeneration'].includes(item.type) && text(item.result)) {
       const ext = /^\/9j\//.test(item.result) ? 'jpg' : /^UklGR/.test(item.result) ? 'webp' : 'png';
       files.push({ kind: 'generated', name: 'Image.' + ext, encoded: item.result });
     }
-    if (item.type !== 'message' || !['user', 'assistant'].includes(role)) return;
+    if (item.type !== 'userMessage' && (item.type !== 'message' || !['user', 'assistant'].includes(role))) return;
     for (const part of array(item.content)) {
-      if (part?.type !== 'input_image') continue;
-      const image = /^data:image\/(png|jpeg|gif|webp);base64,(.+)$/i.exec(text(part.image_url));
+      if (!['input_image', 'image'].includes(part?.type)) continue;
+      const image = /^data:image\/(png|jpeg|gif|webp);base64,(.+)$/i.exec(text(part.image_url || part.url));
       if (image) files.push({ kind: 'upload', name: 'Image.' + image[1], encoded: image[2] });
     }
   }
@@ -197,6 +197,7 @@ var openAIAssets = (function () {
       }
       const name = text(file.name) || text(file.file_name) || text(file.filename) || text(file.fileName) || path.split('/').pop();
       if (id || name || file.asset_pointer || path) add({ kind, id, name, libraryId, extracted, sandboxPath: path,
+        sizeBytes: file.file_size_bytes ?? file.size_bytes,
         mime: file.mime_type || file.mimeType, ...context });
     }
 
@@ -231,7 +232,7 @@ var openAIAssets = (function () {
       }
     } else if (row.source === 'file') {
       add({ kind: row.image ? 'image' : 'library', name: row.image ? '' : row.title,
-        id: row.id, libraryId: row.libraryId, conversationId: row.conversationId, mime: row.mime });
+        id: row.id, libraryId: row.libraryId, conversationId: row.conversationId, mime: row.mime, sizeBytes: row.sizeBytes });
     } else if (row.source === 'chatgpt') {
       const nodes = new Map(Object.entries(data?.mapping || {}));
       for (const [id, node] of nodes) {
@@ -270,7 +271,9 @@ var openAIAssets = (function () {
           if (openAITranscripts.hidden(item) || ['developer', 'system'].includes(item.role || item.author?.role)) continue;
           embeddedImages(item, files);
           if (options.includeCode) codexChanges(item, files);
-          if (!item.type || item.type === 'message') attachments(item, item.role, {});
+          if (!item.type || ['message', 'userMessage', 'agentMessage'].includes(item.type)) {
+            attachments(item, item.type === 'userMessage' ? 'user' : item.role, {});
+          }
           if (['file', 'input_file', 'output_file'].includes(item.type)) stored(item, 'generated', {});
         }
       }
@@ -280,6 +283,16 @@ var openAIAssets = (function () {
 
   function codexChanges(item, files) {
     if (openAITranscripts.hidden(item) || ['system', 'developer'].includes(item.role || item.author?.role)) return;
+    if (item.type === 'fileChange' && item.status === 'completed') {
+      for (const change of array(item.changes)) {
+        const path = text(change?.path);
+        const type = change?.kind?.type;
+        if (!path || !['add', 'update', 'delete'].includes(type) || typeof change.diff !== 'string') continue;
+        const name = /^(?:[a-z]:)?[\\/]/i.test(path) ? path.split(/[\\/]/).pop() : path;
+        files.push({ kind: 'diff', name: 'Changes.json', content: JSON.stringify({ path: name, type, diff: change.diff }, null, 2),
+          change: { path, type, diff: change.diff, move: text(change.kind.move_path) } });
+      }
+    }
     const diff = text(item.unified_diff) || text(item.diff) || text(item.output_diff?.diff) || text(item.output_diff);
     if (diff) files.push({ kind: 'diff', name: 'Changes.diff', content: diff });
     if (item.name !== 'apply_patch') return;

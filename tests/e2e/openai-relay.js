@@ -41,6 +41,13 @@ const path = require('node:path');
       if (url.pathname === '/backend-api/files/download/file_456') {
         return route.fulfill({ json: { download_url: '/estuary/decryption_proxy?token=sample%2B%2F%3D' } });
       }
+      if (url.pathname === '/backend-api/files/download/file_789') {
+        return route.fulfill({ json: { download_url: '/api/library/files/libfile_789/project-content?file_id=file_789' } });
+      }
+      if (url.pathname === '/api/library/files/libfile_789/project-content' && url.search === '?file_id=file_789') {
+        return route.fulfill({ body: '# Example', contentType: 'text/markdown',
+          headers: { 'Content-Disposition': 'attachment; filename="notes.md"' } });
+      }
       if (url.pathname === '/backend-api/estuary/decryption_proxy' && url.search === '?token=sample%2B%2F%3D') {
         return route.fulfill({ body: '\\section{Sample}', contentType: 'application/x-tex' });
       }
@@ -53,14 +60,16 @@ const path = require('node:path');
       const client = await createOpenAIClient(new AbortController().signal);
       const file = await client.download({ id: 'file_123', name: 'notes.pdf' });
       const tex = await client.download({ id: 'file_456', name: 'notes.tex' });
-      return [await sha256Hex(file.content), new TextDecoder().decode(tex.content)];
+      const md = await client.download({ id: 'file_789', name: 'notes.md', libraryId: 'libfile_789' });
+      return [await sha256Hex(file.content), new TextDecoder().decode(tex.content), new TextDecoder().decode(md.content)];
     });
-    assert.deepEqual(result, [require('node:crypto').createHash('sha256').update(bytes).digest('hex'), '\\section{Sample}']);
+    assert.deepEqual(result, [require('node:crypto').createHash('sha256').update(bytes).digest('hex'), '\\section{Sample}', '# Example']);
     assert.deepEqual(received, [
       ['/backend-api/files/download/file_123', 'Bearer test-only'], ['/backend-api/estuary/content', undefined],
-      ['/backend-api/files/download/file_456', 'Bearer test-only'], ['/backend-api/estuary/decryption_proxy', undefined]
+      ['/backend-api/files/download/file_456', 'Bearer test-only'], ['/backend-api/estuary/decryption_proxy', undefined],
+      ['/backend-api/files/download/file_789', 'Bearer test-only'], ['/api/library/files/libfile_789/project-content', 'Bearer test-only']
     ]);
-    console.log('PASS refused extension requests retried in a ChatGPT tab, PDF and TeX content and authentication verified');
+    console.log('PASS refused extension requests retried in a ChatGPT tab, signed PDF and TeX and authenticated Library Markdown verified');
   } finally {
     await context.close();
     fs.rmSync(root, { recursive: true, force: true });

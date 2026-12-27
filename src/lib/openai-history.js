@@ -2,7 +2,7 @@
 // can fail independently. A refused session or rate limit stops all web reads.
 if (typeof module !== 'undefined' && module.exports) Object.assign(globalThis, require('./i18n.js'));
 
-async function openAIHistory(source, get, signal, report = () => {}) {
+async function openAIHistory(source, get, signal, report = () => {}, cloudPages) {
   const rows = new Map();
   const warnings = [];
   const codexTasks = 'wham/tasks/list';
@@ -24,7 +24,7 @@ async function openAIHistory(source, get, signal, report = () => {}) {
     } catch (error) {
       if (signal.aborted) throw error;
       warnings.push(label + ' — ' + error.message);
-      if (error.status === 401 || error.status === 429) {
+      if ((error.status === 401 && !error.cloudOnly) || error.status === 429) {
         stopped = true;
         warnings.push(t('Remaining lists were not requested.'));
       }
@@ -128,6 +128,31 @@ async function openAIHistory(source, get, signal, report = () => {}) {
       if (stopped) break;
       await attempt(t('Codex tasks may be missing for {0}.', project.title), () => all(project));
     }
+    // The newer Cloud picker lists personal and shared configurations.
+    // Never save raw configurations, setup scripts or environment variables.
+    // These IDs are separate from legacy task filters.
+    const title = (item) => [item.name, item.title, item.label, item.id].find((s) => typeof s === 'string' && s);
+    for (const scope of ['user', 'workspace']) {
+      await attempt(t('Codex environments may be missing.') + ' (' + scope + ')', () =>
+        cloudPages('v1/environment-configs', { scope, limit: '100', omitDraft: 'true', view: 'picker' }, (env) => {
+          const project = add({ source: 'environment', id: env.id, title: title(env),
+            archived: null, created_at: env.created_at ?? env.createdAt, updated_at: env.updated_at ?? env.updatedAt });
+          projects.set(env.id, { id: env.id, title: project.title });
+          report(rows.size);
+        }));
+    }
+    for (const archived of [false, true]) {
+      const label = archived ? t('Archived history may be incomplete.') : t('Active history may be incomplete.');
+      await attempt('Codex Cloud · ' + label, () =>
+        cloudPages('v1/threads', { limit: '19', archived: String(archived) }, (thread) => {
+          const environment = [thread.environmentConfigId, thread.environment_config_id, thread.environmentId,
+            thread.environment_id, thread.projectId].map((id) => projects.get(id)).find(Boolean);
+          add({ source: 'codex', id: thread.id, cloudThread: true, title: title(thread),
+            archived: thread.archived ?? archived, created_at: thread.createdAt ?? thread.created_at,
+            updated_at: thread.updatedAt ?? thread.updated_at, environment });
+          report(rows.size);
+        }));
+    }
     // Only describe cleanly empty lists as empty. Failed reads and unknown
     // records already produce warnings and leave cloud coverage uncertain.
     if (!hasTasks() && warnings.length === priorWarnings && skipped === priorSkipped) {
@@ -187,6 +212,7 @@ async function openAIHistory(source, get, signal, report = () => {}) {
         } else if (valid(item.file_id) || (item.kind === 'file' && /^(?:lib)?file[-_]/.test(item.id))) {
           const id = valid(item.file_id) ? item.file_id : item.id;
           add({ source: 'file', id, title: item.name || item.file_name || id, libraryId: item.id, mime: item.mime_type,
+            sizeBytes: item.file_size_bytes ?? item.size_bytes,
             conversationId: valid(item.conversation_id) ? item.conversation_id : null,
             created_at: item.record_creation_time || item.created_at, updated_at: item.updated_at,
             archived: null, folders: names });

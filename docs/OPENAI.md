@@ -29,6 +29,10 @@ When Codex lists return no tasks, the other sources can still have many results.
 
 **ChatGPT** and **Codex cloud** can each load just that history. For a single item use **Use open tab**, or paste a private link under **Load one chat or task by link**. Supported paths on chatgpt.com include `/c/<id>`, `/g/<project-or-GPT>/c/<id>` and `/codex/tasks/<id>`. Shared conversation links are unsupported.
 
+**Codex cloud → Load history** checks the task dashboard and also asks ChatGPT for the personal and workspace Cloud environment lists and active and archived threads. Availability of these web endpoints varies. The exporter follows page cursors and reports failed reads independently. Thread turns that were read successfully remain in the export if a later page fails.
+
+An environment entry records its name and ID. It can group tasks when the API provides a matching identifier. Completed file changes can produce reconstructed source. To back up the original working tree on your computer, use **Local Codex** and select its project folder. A retry selection from an older manifest only matches entries in that manifest. Use **Codex cloud** separately to download newly discovered tasks.
+
 ## Verify a backup
 
 1. Open **ChatGPT & Codex → Verify a backup → Choose ZIP parts…**. Select every ZIP from one export together, including the last part. Keep the original ZIP names. You can also select the root `manifest.json` alone to see what was recorded.
@@ -45,6 +49,8 @@ For a standalone offline copy, run `node scripts/backup-checker.mjs backup-check
 
 ## Retry an incomplete download
 
+After installing a new build, reload the extension and open a fresh export tab. Check the version and build ID next to **DownloadMyThings**. They also appear as `appVersion` and `exporterBuild` in the root manifest.
+
 1. Keep a signed-in ChatGPT tab open. Check the workspace and the extension's site access. After a rate limit, wait for it to clear.
 2. Choose **All web data → Load history**. Choose **Select from previous manifest…** and open the root `manifest.json` from the last ZIP. On the same page immediately after an export you can use **Select incomplete items**.
 3. Review the selection and file settings, then click **Download selected**. This creates a separate backup of matching items, including their files. Keep the earlier ZIP.
@@ -55,7 +61,9 @@ A `lookup` error means the service did not provide a usable file link. A `conten
 
 If ChatGPT provides two approved file links, the exporter can try the second when the first fails or returns invalid bytes. It recognizes the content, proxy and public file routes on ChatGPT and checks the byte count when the lookup supplies it. It can also request an explicit download. Unsupported addresses remain missing references. The manifest records a broad address category for diagnosis without storing the signed link.
 
-When a generated file has both a sandbox path and a stored file ID, the exporter can use that ID if the sandbox link fails. It keeps separate versions from different messages. A matching filename in another chat or in the Library cannot establish that the bytes are the same.
+Some Library download links require a signed-in request to ChatGPT. The exporter checks the link against the known file and Library IDs and requires a named file response. It tries an alternate Library download lookup when the preview fails. It checks the byte count against the file lookup or Library listing when available.
+
+When a generated file has both a sandbox path and a stored file ID, the exporter can use that ID if the sandbox link fails. It also tries the conversation attachment route and explicit sandbox download when applicable. It keeps separate versions from different messages. A matching filename in another chat or in the Library cannot establish that the bytes are the same.
 
 ## Import a ChatGPT data export offline
 

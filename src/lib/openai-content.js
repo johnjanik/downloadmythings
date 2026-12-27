@@ -6,4 +6,26 @@ function openAIContentPath(pathname) {
   return match ? '/backend-api/' + match[1] : null;
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = openAIContentPath;
+// Unlike a signed link, this Library API needs the workspace session.
+// Check the entire relative request, including the only permitted query.
+function openAILibraryContent(path) {
+  const match = /^\/api\/library\/files\/(libfile_[\w-]{1,128})\/project-content\?file_id=(file[-_][\w-]{1,128})$/.exec(path);
+  return match && { libraryId: match[1], id: match[2] };
+}
+
+// A file API can answer with a named download or a JSON lookup. Never
+// treat a login page, unnamed response or partial range as an attachment.
+function openAINamedFile(response) {
+  const header = response.headers.get('content-disposition') || '';
+  return response.status === 200 && /^(?:attachment|inline)\s*;/i.test(header) &&
+    /;\s*filename\*?\s*=\s*(?:"[^"]+"|[^\s";]+)/i.test(header);
+}
+
+function openAIFileResolver(pathname) {
+  return /^\/backend-api\/conversation\/[\w-]+\/(?:interpreter|attachment\/file[-_][\w-]+)\/download$/.test(pathname) ||
+    /^\/backend-api\/files\/(?:download\/[\w-]+|[\w-]+\/download|library\/files\/libfile_[\w-]+\/(?:content|download)_url)$/.test(pathname);
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { openAIContentPath, openAILibraryContent, openAINamedFile, openAIFileResolver };
+}

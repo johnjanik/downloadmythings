@@ -2,6 +2,7 @@
 // selection (including local File handles) lives only in this page.
 (function () {
   const $ = (id) => document.getElementById(id);
+  $('exporterBuild').textContent = 'v' + chrome.runtime.getManifest().version + ' · ' + document.documentElement.dataset.build;
   const tabId = Number(location.hash.slice(1));
   const selected = new Set();
   let source = 'chatgpt';

@@ -3,11 +3,12 @@
 //   node scripts/build.mjs          -> dist/chrome/ and dist/firefox/ (load these unpacked)
 //   node scripts/build.mjs --zip    -> also dist/downloadmythings-<browser>-v<version>.zip
 //
-// No bundler and no dependencies: files are copied as they are and the
-// manifest is generated. The ZIPs are reproducible: the same commit always
+// No bundler or dependencies. Generate the manifest and stamp the export
+// page with a source ID. The ZIPs are reproducible: the same commit always
 // produces byte-identical archives, so a store build can be checked against
 // the source.
 
+import { createHash } from 'node:crypto';
 import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -56,6 +57,16 @@ async function zipDirectory(dir, zipPath) {
 
 const { version } = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
 
+// Several unpacked builds may share the same release version. Identify the
+// exporter code even when the source came from a ZIP without Git metadata.
+const digest = createHash('sha256');
+for (const file of await listFiles(srcDir)) {
+  if (!/\.(?:js|html|css)$/.test(file)) continue;
+  digest.update(file).update('\0').update(await readFile(path.join(srcDir, file))).update('\0');
+}
+const build = digest.digest('hex').slice(0, 12);
+const page = await readFile(path.join(srcDir, 'openai.html'), 'utf8');
+
 // Every string in the interface, in every language (see scripts/i18n.mjs)
 const translations = await prepareTranslations();
 if (translations.problems.length > 0) {
@@ -69,6 +80,7 @@ await mkdir(distDir, { recursive: true });
 for (const target of TARGETS) {
   const outDir = path.join(distDir, target);
   await cp(srcDir, outDir, { recursive: true });
+  await writeFile(path.join(outDir, 'openai.html'), page.replace('data-build=""', 'data-build="' + build + '"'));
   await writeFile(
     path.join(outDir, 'manifest.json'),
     JSON.stringify(buildManifest(target, version), null, 2) + '\n'

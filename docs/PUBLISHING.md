@@ -6,15 +6,13 @@ Store forms and rules change. Treat the answers below as a prepared draft and re
 
 ## 1. Cut a release
 
-1. Set the version in `package.json` (and `package-lock.json`), add a `docs/CHANGELOG.md` entry, and merge to `main`.
-2. Tag the commit on `main` and push the tag:
+1. Run `npm run package:next` once per new version, including builds distributed for testing. This increments the patch number in `package.json` and `package-lock.json` and packages both browsers. Use `npm run package` to reproduce an existing version. Commit both version files and the `docs/CHANGELOG.md` entry and merge to `main`.
+2. On `main`, tag the release commit and push the tag.
 
 ```bash
-git tag v0.3.0
-```
-
-```bash
-git push origin v0.3.0
+version=$(node -p "require('./package.json').version")
+git tag "v$version"
+git push origin "v$version"
 ```
 
 The Release workflow refuses a tag that does not match `package.json` or is not on `main`. It publishes `downloadmythings-chrome-<version>.zip`, `downloadmythings-firefox-<version>.zip` and `SHA256SUMS.txt`. The ZIPs are reproducible: `npm run package` on the same commit gives the same bytes.
@@ -91,7 +89,7 @@ Needs a free Firefox account at addons.mozilla.org. Upload `downloadmythings-fir
 
 - The manifest already carries the add-on ID and declares that no data is collected (`data_collection_permissions: none`).
 - **Source code**: the package is the source. No bundler or minifier is run on our own code.
-- **Notes to reviewer**: "Built with `npm ci && npm run package` from the tagged commit; the build copies `src/` and writes the manifest. `vendor/jszip.min.js` is JSZip 3.10.1 and `vendor/marked.umd.js` is marked 18.3.0, unmodified from npm, with SHA-256 hashes pinned in `tests/vendor.test.js`. Web exports use signed-in sessions at claude.ai and optionally chatgpt.com. ChatGPT JSON and Codex JSONL files can be tested offline."
+- **Notes to reviewer**: "Built with `npm ci && npm run package` from the tagged commit. The build copies `src/`, adds the source ID to the export page and writes the manifest. `vendor/jszip.min.js` is JSZip 3.10.1 and `vendor/marked.umd.js` is marked 18.3.0, unmodified from npm, with SHA-256 hashes pinned in `tests/vendor.test.js`. Web exports use signed-in sessions at claude.ai and optionally chatgpt.com. ChatGPT JSON and Codex JSONL files can be tested offline."
 - Sync to a folder does not appear in Firefox, which has no folder access for extensions.
 
 ## 6. Microsoft Edge Add-ons
