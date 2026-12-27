@@ -35,6 +35,15 @@ summary { color: var(--link-color); font-weight: 600; }
 details[open] summary { margin-bottom: 10px; }
 #fileHint details, #fileHint label { margin-top: 8px; }
 #fileHint details { margin-inline-start: 26px; }
+#verification { margin: 0 0 16px; }
+#verification .tableScroll { overflow-x: auto; }
+#verification table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+#verification td, #verification th { text-align: end; padding: 8px; border-bottom: 1px solid var(--border-light); }
+#verification td:first-child, #verification th:first-child { text-align: start; }
+#verification ul { overflow-wrap: anywhere; max-height: 260px; overflow-y: auto; padding-inline-start: 20px; }
+#verification div:not([hidden]):not(.line) { display: grid; gap: 12px; }
+#verification .alert { color: var(--error-text); }
+#verifyLive, #verifyFolder { justify-self: start; }
 #rows { margin: 0; padding: 0; list-style: none; overflow-y: auto; max-height: 38vh; }
 #rows label { padding: 10px 6px; border-top: 1px solid var(--border-light); }
 #rows label:hover { background: var(--hover-bg); }

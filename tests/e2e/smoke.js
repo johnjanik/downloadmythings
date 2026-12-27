@@ -716,6 +716,8 @@ const check = (name, ok, detail) => { results.push({ name, ok }); console.log(`$
   check('manifest hash matches the saved file', pm.knowledge.find((r) => r.name === 'handbook.pdf').sha256 === sha256(PDF_BYTES));
   check('the file claude.ai would not serve is reported, not silently dropped',
     !pnames.some((n) => n.includes('budget')) && /tried/i.test(pm.knowledge.find((r) => r.name === 'budget.xlsx').note || ''));
+  // The download can start before the final storage update and summary.
+  await browse.locator('#progressModal').waitFor({ state: 'hidden' });
   const toast = (await browse.locator('#toast').textContent()).trim();
   check('the summary names each fidelity', toast === 'Exported 1 project: 5 knowledge files (2 original, 1 extracted-text, 1 preview, 1 missing), 1 chat, 1 artifact', toast);
 

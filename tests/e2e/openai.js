@@ -46,7 +46,8 @@ module.exports = async function testOpenAI({ context, panel, watch, check, readD
     }
     if (url.pathname === '/backend-api/estuary/content') {
       return route.fulfill({ status: 200, headers, contentType: 'application/octet-stream',
-        body: Buffer.from((url.searchParams.get('id') === 'file-brief' ? '%PDF-1.7 ' : '') + 'bytes for ' + url.searchParams.get('id')) });
+        body: Buffer.from(url.searchParams.get('id') === 'file-brief' ? '%PDF-1.7 bytes for file-brief\n%%EOF'
+          : 'bytes for ' + url.searchParams.get('id')) });
     }
     if (url.pathname.startsWith('/backend-api/conversation/')) {
       const id = url.pathname.split('/').pop();
@@ -180,7 +181,7 @@ module.exports = async function testOpenAI({ context, panel, watch, check, readD
     full.file(/^Projects\/Work\/chats\/.+\.json$/).length === 1 &&
     full.file('Projects/Work/manifest.json') &&
     await full.file('Projects/Work/instructions.md').async('string') === 'Be direct' &&
-    await full.file('Projects/Work/files/Brief.pdf').async('string') === '%PDF-1.7 bytes for file-brief' &&
+    await full.file('Projects/Work/files/Brief.pdf').async('string') === '%PDF-1.7 bytes for file-brief\n%%EOF' &&
     await full.file('Library/Book.xlsx').async('string') === 'bytes for file-lib' &&
     full.file(/^Codex\/Active\/.*Changes\.diff$/).length === 1);
   check('only chatgpt.com is requested, with no bearer token on signed file downloads',
@@ -208,10 +209,26 @@ module.exports = async function testOpenAI({ context, panel, watch, check, readD
   check('previous manifest selects only known incomplete entries', recovered.file('Library/Book.xlsx') &&
     JSON.parse(await recovered.file('manifest.json').async('string')).saved.length === 2);
   await page.selectOption('#kind', 'file');
-  const account = await JSZip.loadAsync((await download('#everything')).data);
+  const accountFile = await download('#everything');
+  const account = await JSZip.loadAsync(accountFile.data);
   check('Export everything loads the whole account and includes saved memories',
     JSON.parse(await account.file('manifest.json').async('string')).saved.length === 6 &&
     JSON.stringify(JSON.parse(await account.file('memory.json').async('string'))) ===
       JSON.stringify([{ id: 'one', content: 'Saved preference', updated_at: '2026-01-01' }]));
+  const beforeVerify = calls.length;
+  await page.click('#verification > summary');
+  await page.setInputFiles('#verifyParts', { name: accountFile.name, mimeType: 'application/zip', buffer: accountFile.data });
+  await page.waitForSelector('#verifyResult:not([hidden])', { timeout: 6000 });
+  check('checking an account ZIP stays offline and verifies original bytes separately from transcripts',
+    calls.length === beforeVerify && (await page.textContent('#verifyHeading')).includes('3 of 3'));
+  await page.click('#verifyLive');
+  await page.waitForSelector('#liveResult:not([hidden])', { timeout: 6000 });
+  const summary = JSON.parse((await download('#verifyReport')).data.toString());
+  check('a separate workspace comparison checks fresh original hashes and task IDs without exporting memory again',
+    summary.comparison.matchedOriginals === 3 && summary.comparison.tasks === 1 && !summary.comparison.absentTasks &&
+    calls.length > beforeVerify && calls.slice(beforeVerify).every(({ url, method }) =>
+      method === 'GET' && !url.pathname.endsWith('/memories')));
+  check('a counts-only report omits titles, IDs, paths, file hashes and contents',
+    !/file-brief|Book.xlsx|task_a|\.pdf|fixture|[a-f0-9]{64}|Saved preference/.test(JSON.stringify(summary)));
   await page.close();
 };

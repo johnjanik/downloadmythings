@@ -12,6 +12,7 @@ Open **ChatGPT & Codex** at the top of the panel. This opens a separate tab and 
 - **ChatGPT** and **Codex cloud** let you export one source. You can also load one chat or task by link, or use the tab where you opened the panel.
 - **Open ChatGPT files** reads a data export ZIP or conversation JSON files offline. **Open export folder** reads an extracted export.
 - **Local Codex** reads session JSONL files from the CLI, IDE or desktop app. Add the `sessions` and `archived_sessions` folders separately. Use **Add project folder…** for the full source tree on disk.
+- **[Verify a backup](docs/OPENAI.md#verify-a-backup)** checks all ZIP parts on your computer. Compare the saved originals with a local folder or with a fresh read of the signed-in workspace. Save just the counts to share a diagnostic report.
 
 Files are included by default with Markdown, plain text and JSON. The ZIP can contain uploads, generated files, images, Canvas documents and code. Available Codex patches and recoverable source are included by default. Use **Select from previous manifest…** after loading history to retry incomplete items. Choose JSON to keep alternate visible branches. PDF prints transcripts only.
 
@@ -162,6 +163,7 @@ artifacts.json          each file above and how it was obtained
 src/                 the extension, one copy for every browser
   panel.html/js      the main interface: toolbar popup, side panel and tab in one page
   openai.html/js/css the ChatGPT and Codex export tab
+  verify.js          backup verification controls shared with the offline checker
   lib/openai-*.js    read web history and local files, build transcripts and ZIPs
   panel-library.js   the Library tab: search, folders, and actions on ticked chats
   panel-insights.js  limits, sizes, and the prompt for originals

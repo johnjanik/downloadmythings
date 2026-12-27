@@ -17,6 +17,8 @@ The **ChatGPT & Codex** tab reads web history only when requested. It asks for o
 
 File imports stay offline. A ChatGPT ZIP or extracted export can supply attachments matched by ID. **Select from previous manifest** matches IDs against the current list locally. The local Codex session picker reads rollout logs including embedded images, available source changes and a project folder name. It never opens paths mentioned in a log. **Add project folder** separately copies all files supplied by the browser from the folder you choose. Projects, logs and exported patches may contain credentials and private material. Review exports before sharing them.
 
+**Verify a backup** reads selected ZIPs, manifests and comparison folders on your computer. The standalone HTML checker runs offline. In the extension, **Compare with ChatGPT** separately reads current web data and original files with the permissions described above. It takes its request IDs from the current web lists. It skips saved memories and never uploads the archive, folder contents, paths or hashes. **Save counts only** includes totals by file type, error and address category. Names, IDs, signed links, hashes and file contents are excluded.
+
 ## What it can change
 
 Two actions change your claude.ai account, and only when you start them: moving chats into a project, and deleting chats. Each shows how many chats it will affect and waits for you to confirm. ChatGPT and Codex exports are read-only. Your original files are left in place.

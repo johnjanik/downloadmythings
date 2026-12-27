@@ -154,12 +154,23 @@ async function readOpenAIAsset(row, file, client) {
 // Fetch sequentially and flush large parts as we go, even within one chat.
 // The final manifest maps every reference to a saved file or an error.
 async function exportOpenAIZip(rows, options, client, { signal, report, warnings = [], single }) {
-  const mixed = rows.some((row) => row.source !== rows[0].source);
-  const source = mixed ? 'all' : rows[0].source;
+  const source = rows.some((row) => row.source !== rows[0].source) ? 'all' : rows[0].source;
   const defaultName = 'downloadmythings-' + source + '-' + fileDateStamp();
   const base = options.zipFilename?.trim().replace(/\.zip$/i, '');
   const writer = createPartWriter(base ? openAIFileBase(base) : defaultName, DMT_PART_LIMIT_BYTES,
     (percent) => report(t('Creating ZIP file...'), percent), () => signal.aborted);
+  const manifest = await collectOpenAIBackup(rows, options, client, { signal, report, warnings, single }, writer.add);
+  if (!manifest || signal.aborted) return null;
+  manifest.parts = [...writer.parts, writer.finalName()];
+  await writer.finish([{ path: 'manifest.json', content: JSON.stringify(manifest, null, 2) }]);
+  return signal.aborted ? null : manifest;
+}
+
+// Use the same discovery, resolution and deduplication for live verification.
+// A comparison discards bytes after hashing instead of writing a second ZIP.
+async function collectOpenAIBackup(rows, options, client, { signal, report, warnings = [], single }, emit) {
+  const mixed = rows.some((row) => row.source !== rows[0].source);
+  const source = mixed ? 'all' : rows[0].source;
   const manifest = {
     app: 'downloadmythings', appVersion: globalThis.chrome?.runtime?.getManifest?.().version || null,
     source, exportedAt: new Date().toISOString(), format: options.format,
@@ -183,7 +194,7 @@ async function exportOpenAIZip(rows, options, client, { signal, report, warnings
 
   function reuse(entry, original) {
     const kind = entry.kind;
-    for (const key of ['message', 'stage', 'status']) delete entry[key];
+    for (const key of ['message', 'stage', 'status', 'addressCategory']) delete entry[key];
     Object.assign(entry, original, { kind, reused: true });
   }
 
@@ -219,10 +230,10 @@ async function exportOpenAIZip(rows, options, client, { signal, report, warnings
     if (['project', 'environment', 'folder'].includes(row.source)) {
       const info = { id: row.id, title: row.title };
       if (options.includeMetadata) Object.assign(info, { created_at: row.created_at, updated_at: row.updated_at });
-      await writer.add([{ path, content: JSON.stringify(info, null, 2) }]);
+      await emit([{ path, content: JSON.stringify(info, null, 2) }]);
       saved.path = path;
     } else if (path && options.includeChats !== false) {
-      await writer.add([{ path, content: item.content }]);
+      await emit([{ path, content: item.content }]);
       saved.path = path;
     }
 
@@ -251,6 +262,7 @@ async function exportOpenAIZip(rows, options, client, { signal, report, warnings
         if (!error.fileOnly && [401, 429].includes(error.status)) stopped = error;
         entry.message = error.message;
         if (error.status) entry.status = error.status;
+        if (error.addressCategory) entry.addressCategory = error.addressCategory;
         if (!file.extracted) {
           if (id) {
             if (!pending.has(id)) pending.set(id, []);
@@ -272,7 +284,7 @@ async function exportOpenAIZip(rows, options, client, { signal, report, warnings
       entry.sha256 = await sha256Hex(result.content);
       entry.source = result.source || (file.content !== undefined ? 'inline' : row.read ? 'export' : 'file');
       if (signal.aborted) return null;
-      await writer.add([{ path: entry.path, content: result.content }]);
+      await emit([{ path: entry.path, content: result.content }]);
       if (id && !extracted) {
         downloaded.set(id, entry);
         for (const previous of pending.get(id) || []) reuse(previous, entry);
@@ -319,28 +331,36 @@ async function exportOpenAIZip(rows, options, client, { signal, report, warnings
       project: 'projects', environment: 'environments', folder: 'environments' }[saved.source];
     if (category) manifest.counts[category]++;
     manifest.saved.push(saved);
-    if (saved.fileIndex) await writer.add([{ path: saved.fileIndex, content: JSON.stringify(saved.files, null, 2) }]);
+    if (saved.fileIndex) await emit([{ path: saved.fileIndex, content: JSON.stringify(saved.files, null, 2) }]);
   }
   if (!manifest.saved.length && !manifest.failures.length) {
     throw new Error(t('Nothing was saved. {0}', manifest.failures[0]?.message || manifest.skipped[0]?.message || ''));
   }
   for (const [root, items] of projects) {
     if (signal.aborted) return null;
-    await writer.add([{ path: root + 'manifest.json', content: JSON.stringify({ exportedAt: manifest.exportedAt, items }, null, 2) }]);
+    await emit([{ path: root + 'manifest.json', content: JSON.stringify({ exportedAt: manifest.exportedAt, items }, null, 2) }]);
   }
   if (options.includeMemory && client?.memory && !signal.aborted) {
     try {
       const memory = await client.memory();
       manifest.memory = 'memory.json';
-      await writer.add([{ path: manifest.memory, content: JSON.stringify(memory, null, 2) }]);
+      await emit([{ path: manifest.memory, content: JSON.stringify(memory, null, 2) }]);
     } catch (error) {
       manifest.warnings.push(t('Could not export saved memories. {0}', error.message));
     }
   }
-  if (signal.aborted) return null;
-  manifest.parts = [...writer.parts, writer.finalName()];
-  await writer.finish([{ path: 'manifest.json', content: JSON.stringify(manifest, null, 2) }]);
   return signal.aborted ? null : manifest;
+}
+
+async function inspectOpenAIWorkspace(client, signal, report) {
+  // All IDs and scope values originate in the current, authenticated lists.
+  // Never pass any part of an imported archive back to the API.
+  const { rows, warnings } = await client.list('all', (count) => report(t('Found {0} items…', count)));
+  if (signal.aborted) return null;
+  if (!rows.length) throw new Error(t('No history found.'));
+  return collectOpenAIBackup(rows, {
+    format: 'markdown', accountLayout: true, includeFiles: true, includeSnippets: false, includeCode: true
+  }, client, { signal, report, warnings }, () => {});
 }
 
 // Match only already-discovered rows, never paths, names or URLs from
@@ -362,4 +382,6 @@ function openAIRetryRows(rows, manifest) {
   return { matches, unmatched: keys.size - matches.length };
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { openAIFileBase, openAIFile, exportOpenAIZip, openAIRetryRows };
+if (typeof module !== 'undefined' && module.exports) module.exports = {
+  openAIFileBase, openAIFile, exportOpenAIZip, openAIRetryRows, inspectOpenAIWorkspace
+};
