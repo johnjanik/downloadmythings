@@ -6,6 +6,7 @@ module.exports = async function testOpenAI({ context, panel, watch, check, readD
   const calls = [];
   let allWeb = false;
   let emptyCloud = false;
+  let cloudThreads = false;
   const [page] = await Promise.all([context.waitForEvent('page'), panel.click('#openOpenAI')]);
   watch(page, 'ChatGPT & Codex');
   await page.waitForSelector('#load');
@@ -65,6 +66,20 @@ module.exports = async function testOpenAI({ context, panel, watch, check, readD
       return reply(data);
     }
     if (url.pathname === '/backend-api/wham/environments') return reply([]);
+    if (cloudThreads && url.pathname === '/api/codex-cloud/v1/environment-configs') {
+      return reply({ data: [{ id: 'config', name: 'Example', setup_script: 'NEVER' }] });
+    }
+    if (cloudThreads && url.pathname === '/api/codex-cloud/v1/threads') {
+      return reply({ data: url.searchParams.get('archived') === 'false'
+        ? [{ id: 'thread', name: 'Review', environmentConfigId: 'config' }] : [] });
+    }
+    if (cloudThreads && url.pathname === '/api/codex-cloud/v2/threads/thread/turns') {
+      return reply({ data: [{ id: 'turn', items: [
+        { type: 'userMessage', content: [{ type: 'text', text: 'Check this' }] },
+        { type: 'agentMessage', text: 'Done' }
+      ] }] });
+    }
+    if (url.pathname.startsWith('/api/codex-cloud/')) return reply({ data: [] });
     if (url.pathname === '/backend-api/wham/tasks/list') {
       if (Number(url.searchParams.get('limit')) > 19) return route.fulfill({ status: 400, headers, json: {} });
       return reply({ items: !emptyCloud && url.searchParams.get('task_filter') === 'current' ? [task().task] : [], cursor: null });
@@ -133,6 +148,9 @@ module.exports = async function testOpenAI({ context, panel, watch, check, readD
   await page.check('#thinking');
   const history = await JSZip.loadAsync((await download('#saveAll')).data);
   const manifest = JSON.parse(await history.file('manifest.json').async('string'));
+  check('the visible version and exporter build match the ZIP manifest',
+    manifest.appVersion === require('../../package.json').version && /^[a-f0-9]{12}$/.test(manifest.exporterBuild) &&
+    await page.textContent('#exporterBuild') === 'v' + manifest.appVersion + ' · ' + manifest.exporterBuild);
   const saved = await history.file(manifest.saved[0].path).async('string');
   check('web history saves active and archived transcripts, a manifest and optional summaries',
     manifest.saved.length === 2 && manifest.saved.some((item) => item.path.startsWith('Archived/'))
@@ -231,6 +249,7 @@ module.exports = async function testOpenAI({ context, panel, watch, check, readD
   await page.click('#verifyLive');
   await page.waitForSelector('#liveResult:not([hidden])', { timeout: 6000 });
   const summary = JSON.parse((await download('#verifyReport')).data.toString());
+  check('counts identify the exporter build', summary.archive.exporterBuild === manifest.exporterBuild);
   check('a separate workspace comparison checks fresh original hashes and task IDs without exporting memory again',
     summary.comparison.matchedOriginals === 3 && summary.comparison.tasks === 1 && !summary.comparison.absentTasks &&
     calls.length > beforeVerify && calls.slice(beforeVerify).every(({ url, method }) =>
@@ -263,5 +282,13 @@ module.exports = async function testOpenAI({ context, panel, watch, check, readD
   check('an empty Codex reload clears the old task and download actions',
     await page.isHidden('#history') && await page.isHidden('#actions') &&
     await page.locator('#rows li').count() === 0 && await page.isHidden('#warnings'));
+  cloudThreads = true;
+  await page.click('#load');
+  await page.waitForSelector('#rows li:nth-child(2)');
+  const threads = await JSZip.loadAsync((await download('#saveAll')).data);
+  const thread = JSON.parse(await threads.file('Codex/Example/Active/Review.json').async('string'));
+  check('a Cloud thread and its environment export when dashboard lists are empty',
+    await page.isHidden('#codexNotice') && thread.messages.map((m) => m.text).join() === 'Check this,Done' &&
+    !(await threads.file('Codex/Example/environment.json').async('string')).includes('NEVER'));
   await page.close();
 };

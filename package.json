@@ -1,6 +1,6 @@
 {
   "name": "downloadmythings",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "description": "Browser extension for exporting Claude projects, ChatGPT chats and Codex sessions. Free, local and open source.",
   "license": "MIT",
@@ -11,6 +11,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "package": "node scripts/build.mjs --zip",
+    "package:next": "npm version patch --no-git-tag-version && npm run package",
     "check": "node scripts/check.mjs",
     "i18n": "node scripts/i18n.mjs",
     "test": "vitest run",

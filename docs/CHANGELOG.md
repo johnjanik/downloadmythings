@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## [0.6.1] - 2026-12-27
+
+- Added authenticated downloads for ChatGPT Library originals, alternate Library and conversation file lookups, and size checks against Library metadata.
+- Added checks for personal and workspace Codex Cloud environments and active and archived threads alongside dashboard tasks. Partial turn downloads retain a warning. Completed source changes are recorded separately from original files.
+- The ChatGPT export page and backup manifest show the version and a reproducible build ID. Use `npm run package:next` for each new patch version.
 
 - Added support for additional ChatGPT file links in both direct downloads and the tab reader. A failed or truncated response can fall back to a second approved link. The exporter also uses stored file IDs supplied alongside short references or sandbox paths.
 

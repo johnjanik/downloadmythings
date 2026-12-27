@@ -173,6 +173,7 @@ async function collectOpenAIBackup(rows, options, client, { signal, report, warn
   const source = mixed ? 'all' : rows[0].source;
   const manifest = {
     app: 'downloadmythings', appVersion: globalThis.chrome?.runtime?.getManifest?.().version || null,
+    exporterBuild: globalThis.document?.documentElement?.dataset?.build || null,
     source, exportedAt: new Date().toISOString(), format: options.format,
     requested: rows.length, warnings: [...warnings], saved: [], failures: [], skipped: [],
     counts: { chats: 0, projects: 0, environments: 0, codex: 0, originals: 0, originalBytes: 0,
@@ -209,7 +210,7 @@ async function collectOpenAIBackup(rows, options, client, { signal, report, warn
     } catch (error) {
       if (signal.aborted) return null;
       const skipped = !!stopped;
-      if ([401, 429].includes(error.status)) stopped = error;
+      if (!error.cloudOnly && [401, 429].includes(error.status)) stopped = error;
       manifest.failures.push({ source: row.source, id: row.id, title: row.title, message: error.message,
         stage: skipped ? 'not-requested' : 'detail', status: error.status });
       continue;
@@ -255,6 +256,7 @@ async function collectOpenAIBackup(rows, options, client, { signal, report, warn
       try {
         if (stopped && !row.read && file.content === undefined && !file.encoded) throw stopped;
         result = await readOpenAIAsset(row, listed ? { ...file, id, libraryId: listed.libraryId,
+          sizeBytes: listed.sizeBytes ?? file.sizeBytes,
           conversationId: file.conversationId || listed.conversationId } : file, client);
       } catch (error) {
         if (signal.aborted) return null;

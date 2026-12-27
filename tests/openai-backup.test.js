@@ -87,9 +87,19 @@ describe('full web backups', () => {
       if (pathname.includes('/gizmos/')) return json({ gizmo: { instructions: 'Instructions' }, files: [] });
       if (pathname.includes('/files/download/')) {
         const id = pathname.split('/').pop();
+        if (Number(id.slice(5)) % 2) {
+          return json({ download_url: '/api/library/files/lib' + id + '/project-content?file_id=' + id });
+        }
         const routes = ['/backend-api/estuary/content', '/estuary/decryption_proxy', 'estuary/content/',
           '/backend-api/estuary/public_content/enc/fixture'];
-        return json({ download_url: routes[Number(id.slice(5)) % routes.length] + '?id=' + id + '&sig=very-private' });
+        return json({ download_url: routes[(Number(id.slice(5)) / 2) % routes.length] + '?id=' + id + '&sig=very-private' });
+      }
+      if (pathname.endsWith('/project-content')) {
+        expect(init.headers.Authorization).toBe('Bearer fixture-token');
+        expect(init.headers['ChatGPT-Account-Id']).toBe('test');
+        const id = Number(searchParams.get('file_id').slice(5));
+        const ext = extensions[id % extensions.length];
+        return new Response(types[ext], { headers: { 'Content-Disposition': 'attachment; filename="test.' + ext + '"' } });
       }
       if (pathname.startsWith('/backend-api/estuary/')) {
         expect(init.headers).toEqual({});
@@ -110,6 +120,7 @@ describe('full web backups', () => {
     expect(manifest.failures).toEqual([]);
     expect(manifest.files.missing).toBe(0);
     expect(manifest.counts).toMatchObject({ chats: 179, projects: 6, originals: 298, snippets: 179, inline: 6 });
+    expect(manifest.saved.filter((row) => row.files[0]?.source === 'library')).toHaveLength(149);
     let total = 0;
     for (const row of manifest.saved.filter((row) => row.source === 'file')) {
       const entry = row.files[0];
@@ -209,8 +220,48 @@ describe('Codex projects, source and document files', () => {
     expect(Object.keys(zip.files).join()).not.toContain('secret-data');
   });
 
+  it('exports cloud threads across turn pages with source changes, preserving partial reads without hidden data', async () => {
+    const client = await webClient(({ pathname, searchParams: q }) => {
+      if (pathname.endsWith('/environment-configs')) {
+        return json({ data: [{ id: 'env', name: 'App', secrets: ['secret-data'] }] });
+      }
+      if (pathname.endsWith('/threads')) {
+        return json({ data: q.get('archived') === 'true' ? [] : [{ id: 'thread', name: 'Fix', environmentConfigId: 'env' }] });
+      }
+      if (pathname === '/api/codex-cloud/v2/threads/thread/turns') {
+        if (q.get('itemsView') !== 'full' || q.get('sortDirection') !== 'asc') return json({}, 400);
+        if (!q.has('cursor')) return json({ data: [{ id: 'a', items: [
+          { type: 'userMessage', content: [{ type: 'text', text: 'Write Swift' }] },
+          { type: 'developerMessage', text: 'secret-data' },
+          { type: 'commandExecution', command: 'secret-data' },
+          { type: 'fileChange', status: 'completed', changes: [
+            { path: 'Sources/main.swift', kind: { type: 'add' }, diff: 'print(1)\n' }
+          ] }
+        ] }], nextCursor: 'next+/=' });
+        if (q.get('cursor') === 'next+/=') return json({ data: [{ id: 'b', items: [
+          { type: 'fileChange', status: 'completed', changes: [
+            { path: 'Sources/main.swift', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-print(1)\n+print(2)\n' }
+          ] },
+          { type: 'agentMessage', text: 'Saved it' }
+        ] }], nextCursor: 'last' });
+        return json({ detail: 'secret-data' }, 404);
+      }
+      return json({ items: [] });
+    });
+    const { rows, warnings } = await client.list('codex');
+    expect(warnings).toEqual([]);
+    const { zip, manifest } = await backup(rows, client, { includeTools: false });
+    expect(manifest.counts).toMatchObject({ environments: 1, codex: 1, reconstructed: 1, originals: 0 });
+    const path = 'Codex/App/Active/Fix/';
+    expect(await zip.file(path + 'files/Sources/main.swift').async('string')).toBe('print(2)\n');
+    expect(await zip.file(path + 'Fix.md').async('string')).toMatch(/Write Swift[\s\S]*Saved it/);
+    expect(manifest.saved[1].warnings.join(' ')).toContain('404');
+    for (const file of Object.values(zip.files)) expect(await file.async('string')).not.toContain('secret-data');
+  });
+
   it('finds nested Codex tasks with empty global lists, exports environment metadata and source without tool logs', async () => {
     const client = await webClient(({ pathname, searchParams }) => {
+      if (pathname.startsWith('/api/codex-cloud/')) return json({ data: [] });
       if (pathname.endsWith('/environments')) return json([{ id: 'env', label: 'Mobile', setup_script: 'secret-data' }]);
       if (pathname.endsWith('/tasks/list')) {
         if (!searchParams.has('environment_id')) return json({ items: [] });

@@ -7,12 +7,13 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), { status
 
 afterEach(() => vi.unstubAllGlobals());
 
-function mock(clientResponse) {
+function mock(clientResponse, cloudResponse = () => json({ data: [] })) {
   const calls = [];
   vi.stubGlobal('fetch', async (address, init) => {
     const url = new URL(address);
     calls.push({ url, init });
     if (url.pathname === '/api/auth/session') return json(session);
+    if (url.pathname.startsWith('/api/codex-cloud/')) return cloudResponse(url, init);
     return clientResponse(url, init);
   });
   return calls;
@@ -99,7 +100,8 @@ describe('ChatGPT and Codex web access', () => {
     expect(warnings).toEqual([]);
     expect(rows.map((item) => item.id)).toEqual(['first', 'next', 'last']);
     expect(rows.every((item) => item.archived)).toBe(true);
-    expect(calls.slice(3, -1).map(({ url }) => [url.searchParams.get('cursor'), url.searchParams.get('limit')]))
+    expect(calls.filter(({ url }) => url.searchParams.has('cursor')).map(({ url }) =>
+      [url.searchParams.get('cursor'), url.searchParams.get('limit')]))
       .toEqual([['abc+/=', '19'], ['abc+/=', null], ['last', null]]);
   });
 
@@ -193,6 +195,50 @@ describe('ChatGPT and Codex web access', () => {
 });
 
 describe('complete web exports', () => {
+  it('keeps personal and workspace Cloud environments and both thread lists separate from dashboard filters', async () => {
+    const calls = mock(({ pathname }) => pathname.endsWith('/environments') ? json([]) : json({ items: [] }),
+      ({ pathname, searchParams: q }) => {
+        if (pathname.endsWith('/environment-configs')) {
+          if (q.get('scope') === 'workspace') return json({ data: [{ id: 'shared', name: 'Shared' }] });
+          if (q.get('cursor') === 'next+/=') return json({ data: [{ id: 'shared', name: 'Shared' }] });
+          return json({ data: [{ id: 'personal', name: 'Work', secrets: ['private'] }], next_cursor: 'next+/=' });
+        }
+        if (q.get('archived') === 'true') return json({ data: [{ id: 'old', name: 'Earlier' }] });
+        return json({ data: [{ id: 'new', environmentConfigId: 'personal', name: 'Current', preview: 'private' }] });
+      });
+    const client = await createOpenAIClient(new AbortController().signal);
+    const result = await client.list('codex');
+    expect(result.warnings).toEqual([]);
+    expect(result.rows.map((r) => r.id)).toEqual(['personal', 'shared', 'new', 'old']);
+    expect(result.rows[2]).toMatchObject({ environment: { title: 'Work' }, cloudThread: true, archived: false });
+    expect(result.rows[3].archived).toBe(true);
+    expect(JSON.stringify(result)).not.toMatch(/private/);
+    for (const { url, init } of calls.filter(({ url }) => url.pathname.startsWith('/api/codex-cloud/'))) {
+      expect(url.origin).toBe('https://chatgpt.com');
+      expect(init).toMatchObject({ method: 'GET', redirect: 'error',
+        headers: { Authorization: 'Bearer fake-token', 'ChatGPT-Account-Id': 'workspace' } });
+    }
+    expect(calls.some(({ url }) => url.searchParams.has('environment_id'))).toBe(false);
+  });
+
+  it('reports refused and incomplete cloud lists and continues unrelated web reads', async () => {
+    const calls = mock(({ pathname }) => pathname.endsWith('/nodes')
+      ? json({ items: [{ kind: 'file', id: 'libfile_ok' }] }) : json({ items: [] }),
+    ({ pathname, searchParams: q }) => {
+      if (pathname.endsWith('/environment-configs')) return json({ detail: 'private' }, 401);
+      if (q.get('archived') === 'true') return json({ data: [] });
+      return json({ data: [{ id: 'ok' }], nextCursor: 'opaque' });
+    });
+    const client = await createOpenAIClient(new AbortController().signal);
+    const result = await client.list('all');
+    expect(result.codexNotice).toBe('');
+    expect(result.rows.map((row) => row.id)).toEqual(['ok', 'libfile_ok']);
+    expect(result.warnings.join(' ')).toMatch(/401.*Repeated page cursor/);
+    expect(result.warnings.join(' ')).not.toMatch(/private|opaque/);
+    await expect(client.detail({ source: 'codex', id: '../danger', cloudThread: true })).rejects.toThrow('Invalid');
+    expect(calls.some(({ url }) => url.pathname.includes('danger'))).toBe(false);
+  });
+
   it('returns an empty Codex list after all task lists succeed and retains its coverage note', async () => {
     const calls = mock(({ pathname }) => pathname.endsWith('/environments') ? json([]) : json({ items: [] }));
     const client = await createOpenAIClient(new AbortController().signal);
@@ -408,6 +454,105 @@ describe('complete web exports', () => {
     expect(error).toMatchObject({ stage: 'content', addressCategory: 'regional-storage' });
     expect(error.message + JSON.stringify(error)).not.toMatch(/sig|private|blob\.core/);
     expect(calls.every(({ url }) => url.origin === 'https://chatgpt.com')).toBe(true);
+  });
+
+  it('reads named Library originals in the same workspace with a matching file or Library ID', async () => {
+    const path = '/api/library/files/libfile_doc/project-content?file_id=file_doc';
+    let address = 'https://chatgpt.com' + path;
+    const calls = mock(({ pathname }) => pathname.endsWith('/project-content')
+      ? new Response('# Docs', { headers: { 'content-disposition': "inline; filename*=UTF-8''notes.md" } })
+      : json({ download_url: address, file_size_bytes: 6 }));
+    const client = await createOpenAIClient(new AbortController().signal);
+    for (const ids of [{ id: 'file_doc', libraryId: 'libfile_doc' }, { id: 'libfile_doc' }, { id: 'file_doc' }]) {
+      const file = await client.download({ ...ids, name: 'notes.md', projectId: 'g-p-example' });
+      expect(new TextDecoder().decode(file.content)).toBe('# Docs');
+      expect(file.source).toBe('library');
+      expect(calls.at(-1).url.href).toBe('https://chatgpt.com' + path);
+      expect(calls.at(-1).init).toMatchObject({ method: 'GET', credentials: 'include', redirect: 'error',
+        headers: { Accept: '*/*', Authorization: 'Bearer fake-token', 'ChatGPT-Account-Id': 'workspace',
+          'ChatGPT-Project-Id': 'g-p-example' } });
+      address = path;
+    }
+  });
+
+  it('never authenticates a malformed, unrelated or mismatched Library address', async () => {
+    const path = '/api/library/files/libfile_a/project-content?file_id=file_a';
+    let address;
+    const calls = mock(() => json({ download_url: address }));
+    const client = await createOpenAIClient(new AbortController().signal);
+    for (address of [path + '&file_id=file_a', path + '&token=private', path + '#x', path.replace('file_a/', 'file_b/'),
+      path.replace('=file_a', '=file_b'), path.replace('file_a/', 'file_a%2Fb/'), path.replace('files/', 'files/../files/'),
+      path.replace('project-content', 'other'), 'https://chatgpt.com.example.org' + path,
+      'https://x@chatgpt.com' + path, '//chatgpt.com' + path, 'http://chatgpt.com' + path]) {
+      const failure = await client.download({ id: 'file_a', libraryId: 'libfile_a' }).catch((e) => e);
+      expect(failure).toMatchObject({ stage: 'content' });
+      expect(failure.message + JSON.stringify(failure)).not.toMatch(/private|file_a|file_b|project-content/);
+    }
+    address = path;
+    await expect(client.download({ conversationId: 'a', messageId: 'b', sandboxPath: '/mnt/data/a' }))
+      .rejects.toMatchObject({ addressCategory: 'library-id-mismatch' });
+    expect(calls.slice(1).every(({ url }) => url.href.startsWith('https://chatgpt.com/backend-api/'))).toBe(true);
+  });
+
+  it('rejects unnamed, incomplete and invalid Library responses even when the lookup repeats the same link', async () => {
+    let body;
+    const calls = mock(({ pathname }) => pathname.endsWith('/project-content') ? body
+      : json({ content_url: '/api/library/files/libfile_a/project-content?file_id=file_a' }));
+    const client = await createOpenAIClient(new AbortController().signal);
+    const headers = { 'content-disposition': 'attachment; filename="doc.pdf"' };
+    const data = '%PDF-1.7\n%%EOF';
+    const responses = [new Response(data), new Response(data, { status: 206, headers }),
+      new Response('Not PDF', { headers }), new Response(data.slice(0, -1), { headers }),
+      new Response('<html>sign in</html>', { headers: { ...headers, 'content-type': 'text/html' } })];
+    for (body of responses) {
+      await expect(client.download({ id: 'file_a', libraryId: 'libfile_a', name: 'doc.pdf', sizeBytes: data.length }))
+        .rejects.toMatchObject({ fileOnly: true });
+    }
+    expect(calls.filter(({ url }) => url.pathname.endsWith('/project-content'))).toHaveLength(responses.length);
+  });
+
+  it('can switch from a refused Library preview to the explicit download lookup', async () => {
+    const calls = mock(({ pathname }) => {
+      if (pathname.endsWith('/download_url')) return json({ download_url: '/estuary/content?sig=secret' });
+      if (pathname.endsWith('/project-content')) return json({}, 415);
+      if (pathname.endsWith('/estuary/content')) return new Response('let x = 1;');
+      return json({ download_url: '/api/library/files/libfile_js/project-content?file_id=file_js' });
+    });
+    const client = await createOpenAIClient(new AbortController().signal);
+    const result = await client.download({ id: 'file_js', libraryId: 'libfile_js', name: 'script.js' });
+    expect(new TextDecoder().decode(result.content)).toBe('let x = 1;');
+    expect(result.source).toBe('library');
+    expect(calls.at(-2).url.pathname).toBe('/backend-api/files/library/files/libfile_js/download_url');
+    expect(calls.at(-1).init).toMatchObject({ headers: {}, credentials: 'omit' });
+  });
+
+  it('accepts named bytes on an explicit file download after a preview fails', async () => {
+    mock(({ searchParams }) => searchParams.get('download_intent') === 'true'
+      ? new Response('int x;', { headers: { 'content-disposition': 'attachment; filename=main.c' } }) : json({}, 415));
+    const client = await createOpenAIClient(new AbortController().signal);
+    const file = await client.download({ id: 'file_src', name: 'main.c' });
+    expect(new TextDecoder().decode(file.content)).toBe('int x;');
+  });
+
+  it('can read named conversation attachments and sandbox downloads after a failed lookup', async () => {
+    const calls = mock(({ pathname, searchParams }) => {
+      const headers = { 'Content-Disposition': 'attachment; filename="main.py"' };
+      if (pathname.endsWith('/attachment/file_src/download')) return new Response('print(1)', { headers });
+      if (pathname.endsWith('/interpreter/download') && searchParams.get('download_intent') === 'true') {
+        return new Response('print(2)', { headers });
+      }
+      return json({}, 404);
+    });
+    const client = await createOpenAIClient(new AbortController().signal);
+    const file = await client.download({ conversationId: 'chat', id: 'file_src', name: 'a.py' });
+    expect(new TextDecoder().decode(file.content)).toBe('print(1)');
+    const sandbox = await client.download({ conversationId: 'chat', messageId: 'msg', sandboxPath: '/mnt/data/a & b.py' });
+    expect(new TextDecoder().decode(sandbox.content)).toBe('print(2)');
+    expect(sandbox.source).toBe('sandbox');
+    expect(Object.fromEntries(calls.at(-1).url.searchParams)).toEqual({
+      message_id: 'msg', sandbox_path: '/mnt/data/a & b.py', download_intent: 'true'
+    });
+    expect(calls.at(-1).init.headers.Accept).toBe('*/*');
   });
 
   it('uses the Library content endpoint for a native file that only has a Library ID', async () => {

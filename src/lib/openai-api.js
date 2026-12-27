@@ -1,9 +1,9 @@
 // Read-only web access. This file runs only on the extension's own export
-// page. Only the signed file endpoint accepts a query from an API response.
+// page. Response links are restricted to known file delivery routes.
 if (typeof module !== 'undefined' && module.exports) {
   Object.assign(globalThis, require('./i18n.js'));
   globalThis.openAIHistory = require('./openai-history.js');
-  globalThis.openAIContentPath = require('./openai-content.js');
+  Object.assign(globalThis, require('./openai-content.js'));
 }
 
 var DMT_CHATGPT_ORIGIN = 'https://chatgpt.com';
@@ -46,8 +46,10 @@ async function openAIGet(path, headers, signal, binary = false, cookies = !binar
 async function openAIGetOnce(path, headers, signal, binary, cookies) {
   const external = binary && path.startsWith('https://files.oaiusercontent.com/');
   const pathname = path.split('?', 1)[0];
-  const valid = binary ? external || openAIContentPath(pathname) === pathname
-    : path === '/api/auth/session' || path.startsWith('/backend-api/');
+  const library = binary && openAILibraryContent(path);
+  const valid = binary ? external || library || openAIContentPath(pathname) === pathname
+    : path === '/api/auth/session' || path.startsWith('/backend-api/') ||
+      /^\/api\/codex-cloud\/(?:v1\/(?:environment-configs|threads)|v2\/threads\/[\w-]+\/turns)$/.test(pathname);
   if (!valid) throw new Error(t('Invalid chat or task address.'));
   const request = new AbortController();
   const stop = () => request.abort();
@@ -59,7 +61,7 @@ async function openAIGetOnce(path, headers, signal, binary, cookies) {
     try {
       response = await fetch(external ? path : DMT_CHATGPT_ORIGIN + path, {
         method: 'GET', credentials: cookies && !external ? 'include' : 'omit', cache: 'no-store', redirect: 'error',
-        referrerPolicy: 'no-referrer', headers: binary ? {} : headers, signal: request.signal
+        referrerPolicy: 'no-referrer', headers: binary && !library ? {} : headers, signal: request.signal
       });
     } catch (error) {
       if (signal.aborted) throw error;
@@ -76,7 +78,10 @@ async function openAIGetOnce(path, headers, signal, binary, cookies) {
       throw Object.assign(new Error(message), { status: response.status, retryAfterMs: delay > 0 ? delay : 0 });
     }
     try {
-      if (binary) return { content: new Uint8Array(await response.arrayBuffer()), mime: response.headers.get('content-type') };
+      if (library && !openAINamedFile(response)) throw new Error();
+      if (binary || (openAIFileResolver(pathname) && openAINamedFile(response))) {
+        return { content: new Uint8Array(await response.arrayBuffer()), mime: response.headers.get('content-type') };
+      }
       return await response.json();
     } catch (error) {
       if (signal.aborted) throw error;
@@ -131,12 +136,65 @@ async function createOpenAIClient(signal) {
 
   const valid = (value) => typeof value === 'string' && /^[\w-]+$/.test(value);
 
-  async function detail({ source, id }) {
+  // Codex Cloud has its own paginated lists in addition to the task
+  // dashboard. Use only the web workspace on chatgpt.com. A workspace
+  // without access to these lists can still export its other sources.
+  async function cloudPages(path, params, visit) {
+    const query = new URLSearchParams(params);
+    const cursors = new Set();
+    const seen = new Set();
+    for (;;) {
+      if (stopped) throw stopped;
+      let page;
+      try {
+        page = await openAIGet('/api/codex-cloud/' + path + '?' + query, { ...headers }, signal);
+      } catch (error) {
+        if (signal.aborted) throw error;
+        if (error.status === 401 && await refresh()) continue;
+        if (error.status === 429) stopped = error;
+        else error.cloudOnly = true;
+        throw error;
+      }
+      if (!Array.isArray(page?.data)) throw new Error(t('Unrecognized history response.'));
+      const before = seen.size;
+      for (const item of page.data) {
+        if (!valid(item?.id)) throw new Error(t('Unrecognized history response.'));
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        visit(item);
+      }
+      const next = page.next_cursor ?? page.nextCursor;
+      if (next == null || next === '') {
+        if (page.has_more || page.hasMore) throw new Error(t('Missing page cursor.'));
+        return;
+      }
+      if (typeof next !== 'string' || cursors.has(next)) throw new Error(t('Repeated page cursor.'));
+      if (seen.size === before) throw new Error(t('Repeated history page.'));
+      cursors.add(next);
+      query.set('cursor', next);
+    }
+  }
+
+  async function detail({ source, id, cloudThread }) {
     if (!['chatgpt', 'codex', 'project'].includes(source) || !valid(id)) {
       throw new Error(t('Invalid chat or task ID.'));
     }
     if (source === 'project') return get('gizmos/' + id);
     if (source === 'chatgpt') return get('conversation/' + id);
+    if (cloudThread) {
+      const turns = [];
+      try {
+        await cloudPages('v2/threads/' + id + '/turns', { limit: '10', sortDirection: 'asc', itemsView: 'full' }, (turn) => {
+          if (!Array.isArray(turn.items) || turn.itemsView === 'notLoaded') throw new Error(t('Unrecognized history response.'));
+          // Keep item order, even when a user steers a turn mid-response.
+          turns.push({ id: turn.id, created_at: turn.startedAt, output_items: turn.items, error: turn.error });
+        });
+        return { turns };
+      } catch (error) {
+        if (signal.aborted || !turns.length) throw error;
+        return { turns, historyWarning: t('Could not load all Codex turns. {0}', error.message) };
+      }
+    }
     const path = 'wham/tasks/' + id;
     const data = await get(path);
     if (data?.turns?.length || data?.task?.turns?.length || Object.keys(data?.turn_mapping || {}).length) return data;
@@ -159,25 +217,29 @@ async function createOpenAIClient(signal) {
   async function fileRequest(path, stage, extra = {}) {
     const binary = stage === 'content';
     const external = path.startsWith('https://');
-    const auth = binary ? {} : { ...headers, ...extra };
+    const library = binary && openAILibraryContent(path);
+    const signed = binary && !library;
+    const auth = signed ? {} : { ...headers, ...extra };
+    if (library || path.startsWith('/backend-api/conversation/') || path.includes('download_intent=true')) auth.Accept = '*/*';
+    const route = library ? 'library' : stage;
     const throughTab = () => relay(path, auth);
     if (stopped || fileLimit) {
       const previous = stopped || fileLimit;
       throw Object.assign(new Error(previous.message), { status: previous.status, stage: 'not-requested' });
     }
-    if (!external && preferTab.has(stage)) {
+    if (!external && preferTab.has(route)) {
       try { return await throughTab(); }
       catch (error) {
         if (signal.aborted || error.status === 429) throw error;
-        preferTab.delete(stage);
+        preferTab.delete(route);
       }
     }
     try {
-      return await openAIGet(path, auth, signal, binary, !binary || (useCookies && !external));
+      return await openAIGet(path, auth, signal, binary, !signed || (useCookies && !external));
     } catch (error) {
       if (signal.aborted || external || ![undefined, 0, 401, 403].includes(error.status)) throw error;
-      if (!binary && error.status === 401 && await refresh()) return fileRequest(path, stage, extra);
-      if (binary && !useCookies) {
+      if (!signed && error.status === 401 && await refresh()) return fileRequest(path, stage, extra);
+      if (signed && !useCookies) {
         try {
           const result = await openAIGet(path, {}, signal, true, true);
           useCookies = true;
@@ -189,7 +251,7 @@ async function createOpenAIClient(signal) {
       if (relay) {
         try {
           const result = await throughTab();
-          preferTab.add(stage);
+          preferTab.add(route);
           return result;
         } catch (retry) {
           if (signal.aborted || retry.status === 429) throw retry;
@@ -223,6 +285,7 @@ async function createOpenAIClient(signal) {
     const library = libraryId || id;
     if (valid(library) && library.startsWith('libfile_')) {
       paths.push('files/library/files/' + library + '/content_url');
+      paths.push('files/library/files/' + library + '/download_url');
     }
     if (valid(id) && !id.startsWith('libfile_')) {
       if (valid(conversationId)) {
@@ -235,14 +298,18 @@ async function createOpenAIClient(signal) {
       if (valid(projectId)) params.set('gizmo_id', projectId);
       paths.push('files/download/' + id + '?' + params);
       paths.push('files/' + id + '/download');
+      if (valid(conversationId) && /^file[-_][\w-]+$/.test(id)) {
+        paths.push('conversation/' + conversationId + '/attachment/' + id + '/download');
+      }
     }
+    if (sandboxPath) paths.push(paths[0] + '&download_intent=true');
     if (!paths.length) throw new Error(t('Missing or invalid file ID.'));
     return paths;
   }
 
   // Keep a non-identifying diagnostic category when no link is usable.
   // Never log the hostname, path, query or a signed address.
-  function contentAddresses(info) {
+  function contentAddresses(info, file) {
     const paths = new Set();
     let category = 'invalid';
     for (const address of [info.download_url, info.content_url]) {
@@ -256,7 +323,21 @@ async function createOpenAIClient(signal) {
       if (url.origin === DMT_CHATGPT_ORIGIN) {
         const path = openAIContentPath(url.pathname);
         if (path) paths.add(path + url.search);
-        else if (/^\/(?:(?:backend-api|__codex-api)\/)?estuary\//.test(url.pathname)) category = 'chatgpt-estuary';
+        else if (url.pathname.startsWith('/api/library/')) {
+          // Require a known ID and match both when the listing provided
+          // the pair. The only permitted parameter is the exact file ID.
+          const request = url.pathname + url.search;
+          const link = openAILibraryContent(request);
+          const known = file.id || file.libraryId;
+          if (!link || (address !== request && address !== DMT_CHATGPT_ORIGIN + request)) {
+            category = 'chatgpt-library';
+          } else if ((known !== link.id && known !== link.libraryId) ||
+                     (valid(file.libraryId) && file.libraryId.startsWith('libfile_') && file.libraryId !== link.libraryId)) {
+            category = 'library-id-mismatch';
+          } else {
+            paths.add(request);
+          }
+        } else if (/^\/(?:(?:backend-api|__codex-api)\/)?estuary\//.test(url.pathname)) category = 'chatgpt-estuary';
         else if (url.pathname.startsWith('/backend-api/files/')) category = 'chatgpt-files';
         else if (url.pathname.startsWith('/backend-api/')) category = 'chatgpt-api';
         else category = 'chatgpt-path';
@@ -273,8 +354,9 @@ async function createOpenAIClient(signal) {
     const mime = result.mime || info.mime_type || file.mime;
     const name = info.file_name || file.name;
     const bytes = result.content;
-    if (!bytes.length && info.file_size_bytes !== 0) throw new Error(t('Received an empty file.'));
-    if (Number.isSafeInteger(info.file_size_bytes) && info.file_size_bytes >= 0 && info.file_size_bytes !== bytes.length) {
+    const expected = info.file_size_bytes ?? file.sizeBytes;
+    if (!bytes.length && expected !== 0) throw new Error(t('Received an empty file.'));
+    if (Number.isSafeInteger(expected) && expected >= 0 && expected !== bytes.length) {
       throw new Error(t('Downloaded size differs from the file metadata.'));
     }
     if (mime?.startsWith('text/html') && !info.mime_type?.startsWith('text/html') && !/\.html?$/i.test(name)) {
@@ -292,17 +374,23 @@ async function createOpenAIClient(signal) {
         throw new Error(t('Received an error response instead of the file.'));
       }
     }
-    return { ...result, name, mime, source: candidate.includes('content_url') ? 'library'
-      : candidate.includes('interpreter') ? 'sandbox' : 'file' };
+    const library = candidate.startsWith('files/library/') || openAILibraryContent(candidate);
+    const source = library ? 'library' : candidate.includes('/interpreter/download') ? 'sandbox' : 'file';
+    return { ...result, name, mime, source };
   }
 
   async function download(file) {
     const context = valid(file.projectId) ? { 'ChatGPT-Project-Id': file.projectId } : {};
+    const triedLibrary = new Set();
     let failure;
     for (const candidate of candidates(file)) {
       let stage = 'lookup';
       try {
         const info = await fileRequest('/backend-api/' + candidate, stage, context);
+        if (info?.content instanceof Uint8Array) {
+          stage = 'validation';
+          return checkedFile(info, {}, file, candidate);
+        }
         if (info?.status === 'error' || ![info?.download_url, info?.content_url].some((value) => typeof value === 'string' && value)) {
           throw new Error(t('File unavailable or expired.'));
         }
@@ -310,18 +398,21 @@ async function createOpenAIClient(signal) {
         // A supported download URL can still return an error (e.g. 415).
         // Try a distinct content URL from the same lookup before re-resolving.
         let refused;
-        for (const address of contentAddresses(info)) {
+        for (const address of contentAddresses(info, file)) {
+          const library = openAILibraryContent(address);
+          if (library && triedLibrary.has(address)) continue;
+          if (library) triedLibrary.add(address);
           stage = 'content';
           try {
-            const result = await fileRequest(address, stage);
+            const result = await fileRequest(address, stage, context);
             stage = 'validation';
-            return checkedFile(result, info, file, candidate);
+            return checkedFile(result, info, file, library ? address : candidate);
           } catch (error) {
             if (signal.aborted || error.status === 429 || stopped || fileLimit) throw error;
             refused = error;
           }
         }
-        throw refused;
+        if (refused) throw refused;
       } catch (error) {
         if (signal.aborted) throw error;
         error.stage = error.stage || stage;
@@ -329,7 +420,7 @@ async function createOpenAIClient(signal) {
         if (error.status === 429) fileLimit = error;
         if (fileLimit || stopped) throw error;
         // Keep the most useful error when a later fallback does not exist.
-        if (!failure || stage !== 'lookup') failure = error;
+        if (!failure || (stage !== 'lookup' && (!error.addressCategory || failure.stage === 'lookup'))) failure = error;
         if (!error.status && !file.libraryId && !file.conversationId && !file.projectId &&
             !(error.addressCategory && candidate.includes('download_intent=false'))) break;
       }
@@ -343,7 +434,7 @@ async function createOpenAIClient(signal) {
     return result.memories.map(({ id, content, updated_at }) => ({ id, content, updated_at }));
   }
 
-  return { list: (source, report) => openAIHistory(source, get, signal, report), detail, download, memory };
+  return { list: (source, report) => openAIHistory(source, get, signal, report, cloudPages), detail, download, memory };
 }
 
 if (typeof module !== 'undefined' && module.exports) {
