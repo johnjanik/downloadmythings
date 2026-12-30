@@ -96,6 +96,36 @@ describe('full web backups', () => {
     expect(await zip.file(manifest.saved[1].path).async('string')).toBe('int main() {}');
   });
 
+  it('uses loaded Library metadata for a chat-only retry without exporting unselected items', async () => {
+    const data = inputs.chat();
+    const user = data.mapping.user.message;
+    user.content.parts = ['Read the file'];
+    user.metadata.attachments = [{ file_id: 'file_src', name: 'run.py' }];
+    const row = { source: 'chatgpt', id: 'chat1', title: 'Run', cached: data };
+    const historyRows = [row,
+      { source: 'file', id: 'file_other', title: 'run.py', libraryId: 'libfile_wrong' },
+      { source: 'file', id: 'file_src', title: 'run.py', libraryId: 'libfile_src', sizeBytes: 8 }
+    ];
+    const calls = [];
+    const client = await webClient(({ pathname }) => {
+      calls.push(pathname);
+      if (pathname === '/api/library/files/libfile_src/project-content') {
+        return new Response('print(1)', { headers: { 'Content-Disposition': 'attachment; filename="run.py"' } });
+      }
+      return json({}, 415);
+    });
+    const { zip, manifest } = await backup([row], client, { historyRows });
+    expect(manifest.requested).toBe(1);
+    expect(manifest.counts.originals).toBe(1);
+    expect(await zip.file(manifest.saved[0].files[0].path).async('string')).toBe('print(1)');
+    expect(zip.file(/^Library\//)).toHaveLength(0);
+    expect(calls.join()).not.toMatch(/libfile_wrong|file_other/);
+    user.metadata.attachments[0].library_file_id = 'libfile_wrong';
+    const conflict = await backup([row], client, { historyRows: historyRows.slice(0, 2) });
+    expect(conflict.manifest.files.missing).toBe(1);
+    expect(calls.join()).not.toMatch(/libfile_wrong|file_other/);
+  });
+
   it('recovers refused file bytes across a 483-item export, keeping real originals separate from snippets', async () => {
     const types = { pdf: '%PDF-1.7\n%fixture\n%%EOF', md: '# Example', tex: '\\documentclass{article}',
       py: 'print(1)', c: 'int main() {}', swift: 'print("Swift")', zip: 'PK\u0003\u0004' };
@@ -236,6 +266,7 @@ describe('full web backups', () => {
     const report = { failures: [{ id: '2', source: 'chatgpt', url: 'https://evil.test' }, { source: 'file', id: '3' }],
       saved: [{ ...rows[0], files: [{ fidelity: 'missing' }] }, { ...rows[2], files: [{ fidelity: 'original' }] }] };
     expect(exporting.openAIRetryRows(rows, report)).toEqual({ matches: rows.slice(0, 2), unmatched: 1 });
+    expect(exporting.openAIRetryRows(rows, report, true)).toEqual({ matches: [rows[1]], unmatched: 1 });
   });
 });
 

@@ -190,7 +190,9 @@ async function collectOpenAIBackup(rows, options, client, { signal, report, warn
   const projects = new Map();
   const records = [];
   const library = new Map();
-  for (const row of rows) {
+  // Retrying a chat can need a matching Library ID or byte count from
+  // the loaded history, even if that Library row wasn't selected.
+  for (const row of options.historyRows || rows) {
     if (row.source === 'file' && row.libraryId) {
       library.set(row.id, row);
       library.set(row.libraryId, row);
@@ -242,11 +244,15 @@ async function collectOpenAIBackup(rows, options, client, { signal, report, warn
       saved.path = path;
     }
 
-    for (const [number, file] of files.entries()) {
+    for (const [number, asset] of files.entries()) {
       if (signal.aborted) return null;
       report(t('Saving file {0} of {1} for {2}…', number + 1, files.length, row.title), 100 * index / rows.length);
       // Resolve a chat attachment and its Library entry together. Reuse
       // successful bytes only. A later reference may have better access.
+      // Reject a Library association that points to a different native file.
+      const linked = !row.read && library.get(asset.libraryId);
+      const file = linked && /^file[-_]/.test(asset.id) && linked.id !== asset.id
+        ? { ...asset, libraryId: undefined } : asset;
       const listed = !row.read && (library.get(file.id) || library.get(file.libraryId));
       const id = !row.read && (listed?.id || file.id || file.libraryId);
       const entry = { kind: file.kind, name: file.name || listed?.title || file.id || 'File',
@@ -386,7 +392,7 @@ async function inspectOpenAIWorkspace(client, signal, report) {
 
 // Match only already-discovered rows, never paths, names or URLs from
 // a user-selected manifest. This also accepts older GPT manifests.
-function openAIRetryRows(rows, manifest) {
+function openAIRetryRows(rows, manifest, failuresOnly = false) {
   if (!Array.isArray(manifest?.saved) || !Array.isArray(manifest?.failures)) {
     throw new Error(t('Choose a DownloadMyThings ChatGPT manifest.json file.'));
   }
@@ -395,7 +401,7 @@ function openAIRetryRows(rows, manifest) {
     if (typeof row?.source === 'string' && typeof row.id === 'string') keys.add(row.source + ':' + row.id);
   };
   for (const row of manifest.failures) remember(row);
-  for (const row of manifest.saved) {
+  for (const row of failuresOnly ? [] : manifest.saved) {
     if (row?.warnings?.length || (Array.isArray(row?.files) && row.files.some((entry) =>
       ['missing', 'incomplete', 'extracted-text'].includes(entry?.fidelity)))) remember(row);
   }

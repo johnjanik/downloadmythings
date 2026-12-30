@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-build="">
+<html lang="en" data-build="" data-version="">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -31,6 +31,7 @@
           <p class="hint">A root manifest.json alone shows recorded counts. It cannot confirm that the files are in your ZIPs.</p>
           <div id="verifyResult" hidden>
             <h2 id="verifyHeading"></h2>
+            <p class="hint" id="verifyBuild" hidden></p>
             <p id="verifySummary"></p>
             <div class="tableScroll">
               <table>
@@ -212,6 +213,7 @@
           <button id="onlyFiles">Download files only</button>
           <button id="onlyChats">Download chats only</button>
           <button id="retry">Select incomplete items</button>
+          <button id="retryFailures" hidden>Select failed items only</button>
           <button id="loadManifest">Select from previous manifest…</button>
           <input type="file" id="manifest" accept=".json" hidden>
         </div>

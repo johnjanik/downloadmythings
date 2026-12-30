@@ -90,20 +90,27 @@ describe('backup verification', () => {
     manifest.files = { missing: 1 };
     manifest.saved[0].files = [patch, { kind: 'source', name: 'main.swift', stage: 'file',
       fidelity: 'missing', message: 'Only an edit was available. See the saved patch.' }];
-    expect(verify.inventory(manifest).summary).toMatchObject({ patchOnly: 0, legacyEdits: 1, missingReferences: 1, conflictingEntries: 0 });
+    const legacy = verify.inventory(manifest).summary;
+    expect(legacy).toMatchObject({ patchOnly: 0, legacyEdits: 1, missingReferences: 1, conflictingEntries: 0 });
+    expect(legacy.errors).toEqual({});
   });
 
   it('only includes a valid build ID and known address categories in counts', async () => {
     const { manifest } = await fixture();
     manifest.exporterBuild = 'b01d12345678';
+    manifest.appVersion = '1.2.3';
+    expect(verify.buildLabel(manifest)).toBe('v1.2.3 · b01d12345678');
     const file = manifest.failures[0].files[0];
     file.addressCategory = 'library-id-mismatch';
     expect(verify.inventory(manifest).summary).toMatchObject({
-      exporterBuild: manifest.exporterBuild, addressCategories: { 'library-id-mismatch': 1 }
+      appVersion: '1.2.3', exporterBuild: manifest.exporterBuild, addressCategories: { 'library-id-mismatch': 1 }
     });
     manifest.exporterBuild = 'private text';
+    manifest.appVersion = '1.2.3 private';
+    expect(verify.buildLabel(manifest)).toBe('');
+    expect(verify.buildLabel({ exporterBuild: 'b01d12345678' })).toBe('b01d12345678');
     file.addressCategory = 'private address';
-    expect(verify.inventory(manifest).summary).toMatchObject({ exporterBuild: null, addressCategories: {} });
+    expect(verify.inventory(manifest).summary).toMatchObject({ appVersion: null, exporterBuild: null, addressCategories: {} });
   });
 
   it('checks parts in any order and separates snippets, embedded archives and originals', async () => {

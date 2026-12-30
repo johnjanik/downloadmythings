@@ -2,7 +2,9 @@
 // selection (including local File handles) lives only in this page.
 (function () {
   const $ = (id) => document.getElementById(id);
-  $('exporterBuild').textContent = 'v' + chrome.runtime.getManifest().version + ' · ' + document.documentElement.dataset.build;
+  const build = openAIVerify.buildLabel({ appVersion: document.documentElement.dataset.version,
+    exporterBuild: document.documentElement.dataset.build });
+  $('exporterBuild').textContent = build;
   const tabId = Number(location.hash.slice(1));
   const selected = new Set();
   let source = 'chatgpt';
@@ -26,6 +28,17 @@
     else $('progress').value = percent;
   }
 
+  // A tab can outlive an unpacked extension reload. Check synchronously
+  // so a site permission prompt can still run during the user's click.
+  function currentPage() {
+    try {
+      if (chrome.runtime.getManifest().version === document.documentElement.dataset.version) return true;
+    } catch (error) { /* the browser invalidated this tab */ }
+    status(t('This tab no longer matches the installed extension. Reload DownloadMyThings and open ChatGPT & Codex in a new tab.'), true);
+    $('feedback').scrollIntoView({ block: 'nearest' });
+    return false;
+  }
+
   // Call permissions.request synchronously from the user's click. The user
   // can always use a file without granting access to chatgpt.com.
   function requestSite(cloudThreads = false) {
@@ -46,7 +59,7 @@
   }
 
   async function run(action, scrollToWarnings = true) {
-    if (job) return;
+    if (job || !currentPage()) return;
     job = new AbortController();
     $('controls').disabled = true;
     $('job').hidden = false;
@@ -147,7 +160,7 @@
 
   function setRows(result, append = false) {
     lastResult = null;
-    $('retry').hidden = true;
+    $('retry').hidden = $('retryFailures').hidden = true;
     const byId = new Map(append ? rows.map((row) => [row.key, row]) : []);
     for (const row of result.rows) {
       const key = row.source + ':' + row.id;
@@ -251,8 +264,18 @@
     });
   }
 
-  function selectIncomplete(manifest) {
-    const { matches, unmatched } = openAIRetryRows(rows, manifest);
+  function offerRetries(manifest) {
+    const all = openAIRetryRows(rows, manifest);
+    const failed = openAIRetryRows(rows, manifest, true);
+    lastResult = manifest;
+    $('retry').hidden = !all.matches.length;
+    $('retryFailures').hidden = !failed.matches.length || failed.matches.length === all.matches.length;
+    return { all, failed };
+  }
+
+  function selectIncomplete(manifest, failuresOnly = false) {
+    const { all, failed } = offerRetries(manifest);
+    const { matches, unmatched } = failuresOnly ? failed : all;
     $('includeFiles').checked = $('includeKnowledge').checked = true;
     if ($('format').value === 'pdf') $('format').value = 'markdown';
     $('scope').value = $('kind').value = 'all';
@@ -261,8 +284,12 @@
     filterRows();
     for (const row of matches) selected.add(row.key);
     renderRows();
-    status(t('Selected {0} incomplete items. {1} were absent from this history. Review the selection and use Download selected.',
-      matches.length, unmatched), !!unmatched);
+    const previous = openAIVerify.buildLabel(manifest);
+    const versions = previous ? t('Backup created with {0}. Active exporter {1}.', previous, build) + ' ' : '';
+    const selection = failuresOnly
+      ? t('Selected {0} failed items. {1} were absent from this history. Review the selection and use Download selected.', matches.length, unmatched)
+      : t('Selected {0} incomplete items. {1} were absent from this history. Review the selection and use Download selected.', matches.length, unmatched);
+    status(versions + selection, !!unmatched);
   }
 
   async function save(signal, items, mode) {
@@ -271,7 +298,7 @@
       format: $('format').value, includeThinking: $('thinking').checked,
       includeMetadata: $('metadata').checked, includeTools: $('tools').checked, includeFiles: includeFiles() && mode !== 'chats',
       includeChats: mode !== 'files', accountLayout: source === 'all' || mode === 'project',
-      zipFilename: $('zipFilename').value
+      zipFilename: $('zipFilename').value, historyRows: rows
     };
     for (const key of ['includeAttachments', 'includeInstructions', 'includeCode', 'includeSnippets',
       'includeKnowledge', 'extractArtifacts', 'flattenArtifacts', 'frontMatter']) options[key] = $(key).checked;
@@ -313,8 +340,7 @@
       }
       const result = await exportOpenAIZip(items, options, client, { signal, report, warnings, single });
       if (!result) return;
-      lastResult = result;
-      $('retry').hidden = !openAIRetryRows(rows, result).matches.length;
+      offerRetries(result);
       const { missing, incomplete, patchOnly } = result.files;
       const counts = result.counts;
       const problems = missing || incomplete || patchOnly || counts.extractedText || result.warnings.length || result.failures.length ||
@@ -341,7 +367,7 @@
         }
         for (const [key, count] of [...errors].sort((a, b) => b[1] - a[1])) message += ' ' + count + ' × ' + key;
       }
-      if (problems) message += ' ' + t('See manifest.json for warnings and failures.');
+      message += ' ' + t('Exported with {0}. Find manifest.json in {1}.', build, result.parts.at(-1));
       if (options.includeMemory && !result.memory) message += ' ' + t('Saved memories were unavailable.');
       status(message, Boolean(problems));
     }
@@ -418,6 +444,7 @@
     if (file) run(async () => selectIncomplete(JSON.parse(await file.text())));
   });
   $('retry').addEventListener('click', () => selectIncomplete(lastResult));
+  $('retryFailures').addEventListener('click', () => selectIncomplete(lastResult, true));
   $('stop').addEventListener('click', () => job?.abort());
   window.addEventListener('afterprint', () => $('printable').replaceChildren());
 })();

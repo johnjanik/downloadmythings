@@ -145,6 +145,42 @@ async function createOpenAIClient(signal, { cloudThreads = false } = {}) {
   const valid = (value) => typeof value === 'string' && /^[\w-]+$/.test(value);
   const pageRejected = (error) => [400, 413, 422].includes(error.status);
 
+  // The ChatGPT picker has its own collection formats. Do not use them
+  // to reinterpret a malformed thread, turn or item response.
+  function pickerPage(page) {
+    if (Array.isArray(page)) return { data: page };
+    const collection = (value) => value?.data ?? value?.items ?? value?.environmentConfigs ??
+      value?.environment_configs ?? value?.environments ?? value?.configs;
+    const list = collection(page);
+    const body = Array.isArray(list) ? page : list;
+    const data = Array.isArray(list) ? list : collection(body);
+    if (!Array.isArray(data)) throw new Error(t('Unrecognized history response.') + ' (collection)');
+    const field = (...keys) => {
+      for (const key of keys) {
+        for (const source of [body, body?.pagination, page, page?.pagination]) {
+          if (source?.[key] !== undefined) return source[key];
+        }
+      }
+    };
+    const hasMore = field('hasMore', 'has_more');
+    const next = hasMore === false ? null : field('nextCursor', 'next_cursor', 'cursor');
+    return { data, hasMore, nextCursor: Number.isSafeInteger(next) && next >= 0 ? String(next) : next };
+  }
+
+  // Keep only identifiers, a display name and dates. Configuration objects
+  // may also hold setup scripts, variables and secrets.
+  function pickerEnvironment(row) {
+    const fields = [row, row?.environmentConfig ?? row?.environment_config, row?.environment].filter(Boolean);
+    const values = (...keys) => fields.flatMap((item) => keys.map((key) => item[key]));
+    const configIds = values('id', 'environmentConfigId', 'environment_config_id', 'configId', 'config_id');
+    const [id, ...aliases] = [...configIds, ...values('environmentId', 'environment_id')].filter(valid);
+    const name = values('name', 'title', 'label', 'displayName', 'display_name')
+      .find((value) => typeof value === 'string' && value.trim());
+    const date = (...keys) => values(...keys).find((value) => Number.isFinite(value) ||
+      (typeof value === 'string' && Number.isFinite(Date.parse(value))));
+    return { id, aliases, name, createdAt: date('createdAt', 'created_at'), updatedAt: date('updatedAt', 'updated_at') };
+  }
+
   // Keep the same workspace for the web picker and the Cloud thread API.
   // Neither the origin nor the request path comes from a response link.
   async function cloudPages(path, params, visit) {
@@ -155,6 +191,8 @@ async function createOpenAIClient(signal, { cloudThreads = false } = {}) {
     const items = path.endsWith('/items');
     const cursors = new Set();
     const seen = new Set();
+    let skipped = 0;
+    let skippedPages = 0;
     for (;;) {
       if (stopped) throw stopped;
       let page;
@@ -179,10 +217,14 @@ async function createOpenAIClient(signal, { cloudThreads = false } = {}) {
         else error.cloudOnly = true;
         throw error;
       }
+      if (picker) page = pickerPage(page);
       if (!Array.isArray(page?.data)) throw new Error(t('Unrecognized history response.'));
       const before = seen.size;
-      for (const item of page.data) {
+      const priorSkipped = skipped;
+      for (const entry of page.data) {
+        const item = picker ? pickerEnvironment(entry) : entry;
         const id = items ? item?.item?.id : item?.id;
+        if (picker && !id) { skipped++; continue; }
         if (!valid(id)) throw new Error(t('Unrecognized history response.'));
         if (items && item.turnId != null && (!valid(item.turnId) || (params.turnId && item.turnId !== params.turnId))) {
           throw new Error(t('Unrecognized history response.'));
@@ -196,10 +238,17 @@ async function createOpenAIClient(signal, { cloudThreads = false } = {}) {
       const next = page.next_cursor ?? page.nextCursor;
       if (next == null || next === '') {
         if (page.has_more || page.hasMore) throw new Error(t('Missing page cursor.'));
+        if (skipped) throw new Error(t('Skipped {0} unrecognized web items.', skipped));
         return;
       }
+      if (picker && typeof next !== 'string') throw new Error(t('Unrecognized history response.') + ' (cursor)');
       if (typeof next !== 'string' || cursors.has(next)) throw new Error(t('Repeated page cursor.'));
-      if (seen.size === before) throw new Error(t('Repeated history page.'));
+      if (seen.size === before && skipped === priorSkipped) throw new Error(t('Repeated history page.'));
+      // Follow a fresh cursor past malformed picker rows, but stop if the
+      // service keeps returning unusable pages with changing cursors.
+      skippedPages = seen.size === before ? skippedPages + 1 : 0;
+      if (skippedPages > 2) throw new Error(t('Skipped {0} unrecognized web items.', skipped) + ' ' +
+        t('History stopped before the last page.'));
       cursors.add(next);
       query.set('cursor', next);
     }

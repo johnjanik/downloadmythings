@@ -287,6 +287,21 @@ describe('offline files and Codex', () => {
     await expect(exporting.openAIFile(task, options, null)).rejects.toThrow('Cycle');
   });
 
+  it('applies mirrored changes once per turn without discarding new edits with a reused ID', async () => {
+    const edit = (type, diff) => ({ type: 'fileChange', status: 'completed', id: 'edit',
+      changes: [{ path: 'app.py', kind: { type }, diff }] });
+    const update = edit('update', '@@ -1 +1 @@\n-one\n+two\n');
+    const undo = edit('update', '@@ -1 +1 @@\n-two\n+one\n');
+    const turns = [
+      { output_items: [edit('add', 'one\n'), update], worklog: { messages: [{ ...update }, undo] } },
+      { output_items: [update] }
+    ];
+    const task = { source: 'codex', id: 'task', read: () => ({ turns }) };
+    const { files } = await exporting.openAIFile(task, { ...options, includeCode: true }, null);
+    expect(files.filter((file) => file.kind === 'diff')).toHaveLength(4);
+    expect(files.at(-1)).toMatchObject({ name: 'app.py', fidelity: 'reconstructed', content: 'two\n' });
+  });
+
   it('only saves local Codex patches when tool activity is enabled', async () => {
     const event = { type: 'event_msg', payload: { type: 'turn_diff', unified_diff: 'diff --git' } };
     const task = { source: 'local', id: 'session', read: () => inputs.rollout() + '\n' + JSON.stringify(event) };

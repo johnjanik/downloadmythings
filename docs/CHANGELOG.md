@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.4] - 2026-12-30
+
+- The Codex Cloud environment picker accepts additional list formats, configuration IDs and pagination fields. Valid environments survive a malformed entry. Unknown responses still produce a warning for the affected scope.
+- Backup verification and retry selection show the original exporter version and build. The download summary identifies the running build and the ZIP containing the root manifest. A mismatched extension tab prompts for a reload.
+- **Select failed items only** narrows a retry to items that failed entirely. Selected chats can use matching Library IDs and sizes from the loaded history without downloading unrelated Library files.
+- Codex skips mirrored file edits in worklogs and can recover a complete file from a single verified edit that explicitly covers the first through final output line.
+
 ## [0.6.3] - 2026-12-27
 
 - When Codex Cloud rejects a full turn page, the exporter can read turn metadata and items separately. If no turns were readable, it tries the thread's item history. A partial export keeps the available messages and identifies the failed step.
