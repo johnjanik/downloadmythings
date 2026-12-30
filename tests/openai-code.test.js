@@ -9,6 +9,7 @@ function sources(...files) {
 const change = (type, diff, path = 'src/main.c', move) => ({ kind: 'diff', change: { type, diff, path, move } });
 const diff = (content) => ({ kind: 'diff', content });
 const patch = (...lines) => diff(['*** Begin Patch', ...lines, '*** End Patch'].join('\n'));
+const marker = '\\ No newline at end of file';
 
 describe('Codex source reconstruction', () => {
   it('requires evidence of an empty base for insert-only cloud updates', () => {
@@ -36,8 +37,50 @@ describe('Codex source reconstruction', () => {
       .toMatchObject({ content: 'start\nsame\nchanged\nsame\n', fidelity: 'reconstructed' });
   });
 
+  it('can recover a complete update spanning line one through an explicit end of output', () => {
+    const edit = change('update', '@@ -1 +1 @@\n-old\n' + marker + '\n+new\n' + marker + '\n');
+    expect(sources(edit)[0]).toMatchObject({ content: 'new', fidelity: 'reconstructed' });
+    const context = change('update', '@@ -1,2 +1,3 @@\n-old\n+new\n+added\n end\n' + marker);
+    expect(sources(context)[0]).toMatchObject({ content: 'new\nadded\nend', fidelity: 'reconstructed' });
+  });
+
+  it.each([
+    '@@ -1 +1 @@\n-old\n+new',
+    '@@ -1 +1 @@\n-old\n' + marker + '\n+new',
+    '@@ -2 +1 @@\n-old\n+new\n' + marker,
+    '@@ -1 +2 @@\n-old\n+new\n' + marker,
+    '@@ -1,2 +1 @@\n-old\n+new\n' + marker,
+    '@@ -1 +1,2 @@\n-old\n+new\n' + marker,
+    '@@ -0,0 +1 @@\n+new\n' + marker,
+    '@@ -1 +1 @@\n-old\n+\n' + marker,
+    '@@ -1 +1,2 @@\n-old\n+new\n' + marker + '\n+last\n' + marker,
+    '@@ -1,2 +1 @@\n-old\n' + marker + '\n-extra\n+new\n' + marker,
+    '@@ -1 +1 @@\n-old\n+new\n@@ -2 +2 @@\n-old\n+new\n' + marker
+  ])('keeps ambiguous or malformed missing-base hunks as patches %j', (edit) => {
+    expect(sources(change('update', edit))[0])
+      .toMatchObject({ content: undefined, fidelity: 'incomplete', patchIndexes: [0] });
+  });
+
+  it('never overrides a conflicting known file, even after another failed edit', () => {
+    const add = change('add', 'different\n');
+    const edit = change('update', '@@ -1 +1 @@\n-old\n+new\n' + marker);
+    for (const files of [[add, edit], [add, change('update', 'truncated'), edit]]) {
+      expect(sources(...files)[0]).toMatchObject({
+        content: undefined, lastKnownContent: 'different\n', fidelity: 'incomplete'
+      });
+    }
+  });
+
+  it('places a context-free local insert only when the empty base is known', () => {
+    const insert = patch('*** Update File: src/main.c', '@@', '+new');
+    expect(sources(patch('*** Add File: src/main.c'), insert)[0])
+      .toMatchObject({ content: 'new\n', fidelity: 'reconstructed' });
+    expect(sources(insert)[0]).toMatchObject({ content: undefined, fidelity: 'incomplete' });
+    expect(sources(change('add', 'exists\n'), insert)[0])
+      .toMatchObject({ content: undefined, lastKnownContent: 'exists\n', fidelity: 'incomplete' });
+  });
+
   it('preserves terminal newlines as recorded, including changes to the final newline', () => {
-    const marker = '\\ No newline at end of file';
     const add = diff('--- /dev/null\n+++ b/src/main.c\n@@ -0,0 +1 @@\n+before\n' + marker + '\n');
     const edit = change('update', '@@ -1 +1 @@\n-before\n' + marker + '\n+after\n');
     expect(sources(add)[0].content).toBe('before');

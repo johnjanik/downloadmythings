@@ -132,12 +132,20 @@ async function openAIHistory(source, get, signal, report = () => {}, cloudPages,
     // Never save raw configurations, setup scripts or environment variables.
     // These IDs are separate from legacy task filters.
     const title = (item) => [item.name, item.title, item.label, item.id].find((s) => typeof s === 'string' && s);
+    const aliases = new Map();
     for (const scope of ['user', 'workspace']) {
       await attempt(t('Codex environments may be missing.') + ' (' + scope + ')', () =>
         cloudPages('v1/environment-configs', { scope, limit: '100', omitDraft: 'true', view: 'picker' }, (env) => {
           const project = add({ source: 'environment', id: env.id, title: title(env),
-            archived: null, created_at: env.created_at ?? env.createdAt, updated_at: env.updated_at ?? env.updatedAt });
-          projects.set(env.id, { id: env.id, title: project.title });
+            archived: null, created_at: env.createdAt, updated_at: env.updatedAt });
+          const ref = { id: env.id, title: project.title };
+          projects.set(env.id, ref);
+          // A runtime environment can be shared by multiple configurations.
+          // Keep threads ungrouped when the identifier is ambiguous.
+          for (const alias of env.aliases) {
+            if (!aliases.has(alias)) aliases.set(alias, ref);
+            else if (aliases.get(alias)?.id !== ref.id) aliases.set(alias, null);
+          }
           report(rows.size);
         }));
     }
@@ -145,14 +153,15 @@ async function openAIHistory(source, get, signal, report = () => {}, cloudPages,
       warnings.push(t('Codex Cloud threads were excluded.'));
       return;
     }
+    const ids = (env) => [env?.environmentConfigId, env?.environment_config_id, env?.environmentId, env?.environment_id];
     for (const archived of [false, true]) {
       const label = archived ? t('Archived history may be incomplete.') : t('Active history may be incomplete.');
       await attempt('Codex Cloud · ' + label, () =>
         cloudPages('v1/threads', { limit: '5', archived: String(archived) }, (thread) => {
           const attached = Array.isArray(thread.environments) ? thread.environments : [];
-          const environment = [thread.environmentConfigId, thread.environment_config_id, thread.environmentId,
-            thread.environment_id, ...attached.flatMap((env) => [env?.environmentConfigId, env?.environmentId]),
-            thread.projectId].map((id) => projects.get(id)).find(Boolean);
+          const references = [...ids(thread), ...attached.flatMap(ids), thread.projectId];
+          const environment = references.map((id) => projects.get(id)).find(Boolean) ||
+            references.map((id) => aliases.get(id)).find(Boolean);
           add({ source: 'codex', id: thread.id, cloudThread: true, title: title(thread),
             archived: thread.archived ?? archived, created_at: thread.createdAt ?? thread.created_at,
             updated_at: thread.updatedAt ?? thread.updated_at, environment });

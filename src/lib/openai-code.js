@@ -2,6 +2,7 @@
 // source file from a complete base. Never run code or open a path in a log.
 function openAICodeFiles(files) {
   const sources = new Map();
+  const noNewlineMarker = '\\ No newline at end of file';
   let index;
 
   function normalize(body) {
@@ -21,12 +22,16 @@ function openAICodeFiles(files) {
 
   // Keep the newline on each line so empty files have zero lines and
   // unified diffs can explicitly add or remove a final newline.
+  function validLines(lines) {
+    return lines.every((line, i) => line.length && (i === lines.length - 1 || line.endsWith('\n')));
+  }
+
   function apply(content, lines, numbered) {
-    if (content === undefined) return;
+    if (content === undefined && !numbered) return;
     const endOfFile = !numbered && lines.at(-1) === '*** End of File';
     if (endOfFile) lines.pop();
     if (!lines.length) return;
-    const original = content.match(/[^\n]*\n|[^\n]+$/g) || [];
+    const original = content?.match(/[^\n]*\n|[^\n]+$/g) || [];
     const output = [];
     let start = 0;
     for (let i = 0; i < lines.length;) {
@@ -40,7 +45,7 @@ function openAICodeFiles(files) {
         const line = lines[i++];
         if (!/^[ +\-]/.test(line)) return;
         if (line[0] !== ' ') changed = true;
-        const noNewline = lines[i] === '\\ No newline at end of file';
+        const noNewline = lines[i] === noNewlineMarker;
         if (noNewline) i++;
         const value = line.slice(1) + (noNewline ? '' : '\n');
         if (line[0] !== '+') before.push(value);
@@ -55,13 +60,21 @@ function openAICodeFiles(files) {
         // Zero-length ranges point between lines. Require both sets of
         // coordinates, the hunk lengths and every old line to agree.
         if (before.length !== Number(range[2] ?? 1) || after.length !== Number(range[4] ?? 1)) return;
+        if (content === undefined) {
+          // Without a base, only a single hunk spanning line one through
+          // an explicit end of the output file proves every line is here.
+          if (i !== lines.length || range[1] !== '1' || range[3] !== '1' || !before.length || !after.length ||
+              lines.at(-1) !== noNewlineMarker || !/^[+ ]/.test(lines.at(-2)) ||
+              !validLines(before) || !validLines(after)) return;
+          return after.join('');
+        }
         found = Number(range[1]) - (before.length ? 1 : 0);
         const target = Number(range[3]) - (after.length ? 1 : 0);
         if (found < start || found > original.length || target !== output.length + found - start || !matches(found)) return;
       } else {
         // apply_patch normally omits line numbers. Do not choose between
         // multiple matches or invent a position for a contextless insert.
-        if (!before.length && !atEnd) return;
+        if (!before.length && !atEnd && original.length) return;
         for (let j = start; j <= original.length - before.length; j++) {
           if (!matches(j)) continue;
           if (found !== -1) return;
@@ -74,7 +87,7 @@ function openAICodeFiles(files) {
       start = found + before.length;
     }
     const result = output.concat(original.slice(start));
-    if (result.some((line, i) => i < result.length - 1 && !line.endsWith('\n'))) return;
+    if (!validLines(result)) return;
     return result.join('');
   }
 
@@ -114,11 +127,16 @@ function openAICodeFiles(files) {
     if (!path) return;
     // A leading @@ -0,0 alone can also insert at the top of a nonempty file.
     const added = base === '/dev/null' || /^new file mode \d+$/m.test(header);
-    const prior = added ? '' : sources.get(path)?.content;
+    const source = sources.get(path);
+    const prior = added ? '' : source?.content;
     const lines = start < 0 ? [] : body.slice(start).replace(/\n$/, '').split('\n');
     const moveOnly = move && (!body || (start < 0 && /^similarity index 100%$/m.test(header)));
-    const content = moveOnly ? prior : apply(prior, lines, true);
-    save(path, content, move, added && content !== undefined);
+    // A failed edit against a known file must not become a missing-base
+    // recovery on the next edit. Retain that earlier version separately.
+    let content;
+    if (moveOnly) content = prior;
+    else if (added || source?.lastKnownContent === undefined) content = apply(prior, lines, true);
+    save(path, content, move, (added || prior === undefined) && content !== undefined);
   }
 
   let previous;

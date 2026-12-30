@@ -19,6 +19,20 @@ var openAIVerify = (function () {
   const key = (row) => row.source + ':' + row.id;
   const fileLimit = 512 * 1024 * 1024;
 
+  // These two fields can come from a user-selected JSON file. Only
+  // include release numbers and build IDs in the shareable report.
+  function buildInfo({ appVersion, exporterBuild }) {
+    return {
+      appVersion: typeof appVersion === 'string' && /^\d{1,5}(?:\.\d{1,5}){2,3}$/.test(appVersion) ? appVersion : null,
+      exporterBuild: typeof exporterBuild === 'string' && /^[a-f0-9]{12}$/.test(exporterBuild) ? exporterBuild : null
+    };
+  }
+
+  function buildLabel(manifest) {
+    const { appVersion, exporterBuild } = buildInfo(manifest);
+    return [appVersion && 'v' + appVersion, exporterBuild].filter(Boolean).join(' · ');
+  }
+
   function inventory(manifest, { workspace = false } = {}) {
     if (!Array.isArray(manifest?.saved) || !Array.isArray(manifest?.failures) ||
         (!workspace && (!Array.isArray(manifest.parts) || !manifest.parts.length ||
@@ -59,7 +73,10 @@ var openAIVerify = (function () {
           type.missingReferences++;
           // Older manifests have no per-file patch links. Keep their original totals.
           if (file.kind === 'source' && file.stage === 'file' && !file.status && patches.size &&
-              file.message === 'Only an edit was available. See the saved patch.') legacyEdits++;
+              file.message === 'Only an edit was available. See the saved patch.') {
+            legacyEdits++;
+            continue;
+          }
           const stage = ['content', 'lookup', 'validation', 'not-requested'].includes(file.stage) ? file.stage : 'other';
           const reason = Number.isInteger(file.status) && file.status >= 100 && file.status <= 599 ? stage + ' HTTP ' + file.status
             : file.addressCategory || file.message === 'Unsupported file download address.' ? 'Unsupported file download address' : stage;
@@ -101,8 +118,7 @@ var openAIVerify = (function () {
     for (const type of groups) types[type].distinctHashes = distinct(originalFiles.filter((f) => typeOf(f.path) === type));
     const count = (source) => manifest.saved.filter((row) => row.source === source).length;
     const summary = {
-      exporterBuild: typeof manifest.exporterBuild === 'string' && /^[a-f0-9]{12}$/.test(manifest.exporterBuild)
-        ? manifest.exporterBuild : null,
+      ...buildInfo(manifest),
       parts: workspace ? 0 : manifest.parts.length,
       requested: Number.isSafeInteger(manifest.requested) ? manifest.requested : null, saved: manifest.saved.length,
       failed: manifest.failures.length, missingReferences: missing.length, patchOnly, legacyEdits, errors: Object.fromEntries(errors),
@@ -334,7 +350,7 @@ var openAIVerify = (function () {
     } };
   }
 
-  return { inventory, check, compare, compareFolder };
+  return { inventory, check, compare, compareFolder, buildLabel };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = openAIVerify;

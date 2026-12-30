@@ -367,6 +367,112 @@ describe('complete web exports', () => {
     expect(calls.some(({ url }) => url.searchParams.has('environment_id'))).toBe(false);
   });
 
+  it('reads wrapped picker pages, joins threads by alternate IDs and omits raw configuration fields', async () => {
+    const calls = mock(({ pathname }) => pathname.endsWith('/environments') ? json([]) : json({ items: [] }),
+      ({ pathname, searchParams: q }) => {
+        if (pathname.endsWith('/environment-configs')) {
+          if (q.get('scope') === 'workspace') return json([{ environmentId: 'shared', label: 'Shared' }]);
+          if (q.get('cursor') === 'next+/=') return json({
+            environmentConfigs: [{ environmentConfigId: 'shared', displayName: 'Shared' }], hasMore: false
+          });
+          return json({ data: {
+            environment_configs: [{ environment_config: { config_id: 'personal', display_name: 'Personal',
+              environment_id: 'runtime', created_at: 123, updatedAt: { secret: 'private' }, setup_script: 'private' },
+              variables: { token: 'private' } }],
+            pagination: { next_cursor: 'next+/=', has_more: true }
+          } });
+        }
+        return json({ data: q.get('archived') === 'true' ? [] : [
+          { id: 'one', environments: [{ environment_id: 'runtime' }] }, { id: 'two', environmentConfigId: 'shared' }
+        ] });
+      });
+    const client = await createOpenAIClient(new AbortController().signal, { cloudThreads: true });
+    const result = await client.list('codex');
+    expect(result.warnings).toEqual([]);
+    expect(result.rows.map((row) => row.id)).toEqual(['personal', 'shared', 'one', 'two']);
+    expect(result.rows[0]).toMatchObject({ title: 'Personal', created_at: 123 });
+    expect(result.rows[2].environment).toEqual({ id: 'personal', title: 'Personal' });
+    expect(result.rows[3].environment).toEqual({ id: 'shared', title: 'Shared' });
+    expect(JSON.stringify(result)).not.toMatch(/private|runtime|setup_script|variables/);
+    const picker = calls.filter(({ url }) => url.pathname.endsWith('/environment-configs'));
+    expect(picker.map(({ url }) => url.searchParams.get('scope'))).toEqual(['user', 'user', 'workspace']);
+    expect(picker.every(({ url }) => url.searchParams.get('view') === 'picker' &&
+      url.searchParams.get('omitDraft') === 'true' && url.origin === 'https://chatgpt.com')).toBe(true);
+    expect(calls.some(({ url }) => url.searchParams.has('environment_id'))).toBe(false);
+  });
+
+  it('skips bad picker records while keeping later rows, pages and the other scope', async () => {
+    mock(({ pathname }) => pathname.endsWith('/environments') ? json([]) : json({ items: [] }),
+      ({ pathname, searchParams: q }) => {
+        if (!pathname.endsWith('/environment-configs')) return json({ data: [] });
+        if (q.get('scope') === 'workspace') return json({ environments: [{ environment: { id: 'shared' } }] });
+        if (!q.has('cursor')) return json({ items: [null], nextCursor: 'fresh' });
+        if (q.get('cursor') === '7') return json({ items: [{ environment_config_id: 'last' }], has_more: false, cursor: 7 });
+        return json({ items: [{ id: '../private' }, { name: 'private' },
+          { environmentConfig: { id: 'first', name: 'First' } }], has_more: true, cursor: 7 });
+      });
+    const client = await createOpenAIClient(new AbortController().signal, { cloudThreads: true });
+    const result = await client.list('codex');
+    expect(result.rows.map((row) => row.id)).toEqual(['first', 'last', 'shared']);
+    expect(result.codexNotice).toBe('');
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toMatch(/environments.*\(user\).*Skipped 3/);
+    expect(JSON.stringify(result)).not.toContain('private');
+  });
+
+  it('bounds invalid picker pages even with fresh cursors, and never guesses a shared alias', async () => {
+    let pages = 0;
+    mock(({ pathname }) => pathname.endsWith('/environments') ? json([]) : json({ items: [] }),
+      ({ pathname, searchParams: q }) => {
+        if (q.get('scope') === 'user') return json({ data: [null], nextCursor: 'private' + (++pages % 10) });
+        if (pathname.endsWith('/environment-configs')) return json({ data: [
+          { id: 'one', environmentId: 'common' }, { id: 'two', environment: { id: 'common' } }
+        ] });
+        return json({ data: q.get('archived') === 'true' ? [] :
+          [{ id: 'a', environmentId: 'common' }, { id: 'b', environmentConfigId: 'two' }] });
+      });
+    const client = await createOpenAIClient(new AbortController().signal, { cloudThreads: true });
+    const result = await client.list('codex');
+    expect(pages).toBe(3);
+    expect(result.warnings.join(' ')).toMatch(/user.*Skipped 3.*stopped/);
+    expect(result.rows[2].environment).toBeUndefined();
+    expect(result.rows[3].environment.id).toBe('two');
+    expect(JSON.stringify(result)).not.toContain('private');
+  });
+
+  it('keeps unknown picker collections distinct from empty results without loosening thread checks', async () => {
+    mock(({ pathname }) => pathname.endsWith('/environments') ? json([]) : json({ items: [] }),
+      ({ pathname, searchParams: q }) => {
+        if (pathname.endsWith('/environment-configs')) return q.get('scope') === 'user'
+          ? json({ data: { private: [{ id: 'private' }] } }) : json({ configs: [{ configId: 'shared' }] });
+        return q.get('archived') === 'true' ? json({ items: [{ id: 'private' }] })
+          : json({ data: [{ environmentId: 'private' }] });
+      });
+    const client = await createOpenAIClient(new AbortController().signal, { cloudThreads: true });
+    const result = await client.list('codex');
+    expect(result.rows.map((row) => row.id)).toEqual(['shared']);
+    expect(result.codexNotice).toBe('');
+    expect(result.warnings).toHaveLength(3);
+    expect(result.warnings[0]).toMatch(/\(user\).*Unrecognized.*collection/);
+    expect(result.warnings.slice(1).every((warning) => warning.includes('Unrecognized history response.'))).toBe(true);
+    expect(JSON.stringify(result)).not.toContain('private');
+  });
+
+  it('reports missing and repeated picker cursors without exposing values or discarding records', async () => {
+    const calls = mock(({ pathname }) => pathname.endsWith('/environments') ? json([]) : json({ items: [] }),
+      ({ pathname, searchParams: q }) => {
+        if (!pathname.endsWith('/environment-configs')) return json({ data: [] });
+        if (q.get('scope') === 'workspace') return json({ data: { items: [{ id: 'shared' }] }, hasMore: true });
+        return json({ data: { items: [{ id: 'first' }], nextCursor: 'private' } });
+      });
+    const client = await createOpenAIClient(new AbortController().signal, { cloudThreads: true });
+    const result = await client.list('codex');
+    expect(result.rows.map((row) => row.id)).toEqual(['first', 'shared']);
+    expect(result.warnings.join(' ')).toMatch(/user.*Repeated page cursor.*workspace.*Missing page cursor/);
+    expect(JSON.stringify(result)).not.toContain('private');
+    expect(calls.filter(({ url }) => url.pathname.endsWith('/environment-configs'))).toHaveLength(3);
+  });
+
   it('reports refused and incomplete cloud lists and continues unrelated web reads', async () => {
     const calls = mock(({ pathname }) => pathname.endsWith('/nodes')
       ? json({ items: [{ kind: 'file', id: 'libfile_ok' }] }) : json({ items: [] }),

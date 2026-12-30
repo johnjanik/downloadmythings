@@ -33,6 +33,8 @@ When Codex lists return no tasks, the other sources can still have many results.
 
 The exporter follows page cursors and puts turns in chronological order. If Codex Cloud rejects a full page even after smaller requests, the exporter requests turn metadata and retrieves each turn's items separately. If those requests are also rejected before any turns are read, it tries the thread's item history. A failure after a partial read preserves the available messages with a warning. A failed thread entry in the manifest identifies the request under `cloudStage` as `turns` or `items`.
 
+The environment picker checks personal (`user`) and shared (`workspace`) lists independently. If an entry cannot be read, the exporter keeps valid entries and reports the affected scope. A warning can appear alongside a nonzero environment count. A thread with no unambiguous environment match can still be exported by itself.
+
 An environment entry records its name and ID. It can group tasks when the API provides a matching identifier. Completed file changes can produce reconstructed source. To back up the original working tree on your computer, use **Local Codex** and select its project folder. A retry selection from an older manifest only matches entries in that manifest. Use **Codex cloud** separately to download newly discovered tasks.
 
 ## Verify a backup
@@ -51,11 +53,12 @@ For a standalone offline copy, run `node scripts/backup-checker.mjs backup-check
 
 ## Retry an incomplete download
 
-After installing a new build, reload the extension and open a fresh export tab. Check the version and build ID next to **DownloadMyThings**. They also appear as `appVersion` and `exporterBuild` in the root manifest.
+After installing a new build, close earlier export tabs and open **ChatGPT & Codex** from the updated extension. In Chrome, loading another unpacked directory can create a second copy. Disable any older copy at `chrome://extensions` and reload the updated one. In Firefox, load the new `manifest.json` at `about:debugging#/runtime/this-firefox`. Check the version and build ID next to **DownloadMyThings**. The download summary repeats this information and names the ZIP containing the root manifest.
 
 1. Keep a signed-in ChatGPT tab open. Check the workspace and the extension's site access. After a rate limit, wait for it to clear.
 2. Choose **All web data → Load history**. Choose **Select from previous manifest…** and open the root `manifest.json` from the last ZIP. On the same page immediately after an export you can use **Select incomplete items**.
-3. Review the selection and file settings, then click **Download selected**. This creates a separate backup of matching items, including their files. Keep the earlier ZIP.
+3. If the previous manifest has version information, compare its build with the active one shown in the selection message. **Select failed items only** narrows the selection to items with no successful export. This button appears when the selection can be narrowed. **Select incomplete items** restores the wider selection, including saved chats with missing files.
+4. Review the selection and file settings, then click **Download selected**. This creates a separate backup of matching items, including their files. Keep the earlier ZIPs.
 
 The selection is local. The exporter matches source and ID against the current list. It ignores URLs and paths in the manifest. It selects failures and items with warnings, missing files, incomplete reconstructions or extracted text. Earlier versions counted edits without complete source as missing files, so their sessions are selected for retry as well. From 0.6.3 onward, a saved patch alone does not trigger a retry. An older manifest cannot select tasks it never listed. Use a fresh **Export everything** to include newly discovered items.
 
@@ -91,7 +94,7 @@ For transcripts and recoverable edits, use **Add folder…** for `sessions` and 
 
 On macOS, press Command+Shift+G in the picker and enter the path. On Linux, Ctrl+H commonly shows hidden folders. In Windows, paste the path into the address bar. For WSL sessions, use the Linux user's Codex home.
 
-Cloud tasks and local logs can contain only patches. The exporter saves these and can reconstruct complete file additions and supported edits with an exact base. A partial change to a pre-existing file cannot provide the full source. A cloud environment listing does not provide a repository checkout.
+Cloud tasks and local logs can contain only patches. The exporter saves these and can reconstruct complete additions and supported edits with an exact base. A single unified edit can also supply the full output when both ranges start on line one, all line counts match and an explicit end-of-file marker identifies the final output line. A partial change to a pre-existing file cannot provide the full source. A cloud environment listing does not provide a repository checkout.
 
 Open the session's `artifacts.json` and find the source filename. For unresolved edits, `patchPaths` lists the saved changes in order, relative to the root of the ZIP parts. A patch may cover several files. If the exporter has an earlier version but cannot apply a subsequent change, it puts that version in a separate `.last-known.txt` file. Check the patches against your project before using the earlier copy.
 

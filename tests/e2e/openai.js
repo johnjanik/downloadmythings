@@ -68,7 +68,8 @@ module.exports = async function testOpenAI({ context, panel, watch, check, readD
     }
     if (url.pathname === '/backend-api/wham/environments') return reply([]);
     if (cloudThreads && url.pathname === '/api/codex-cloud/v1/environment-configs') {
-      return reply({ data: [{ id: 'config', name: 'Example', setup_script: 'NEVER' }] });
+      if (url.searchParams.get('scope') === 'workspace') return reply({ data: [] });
+      return reply({ data: { items: [{ environmentConfigId: 'config', name: 'Example', setup_script: 'NEVER' }] } });
     }
     if (url.origin === cloudOrigin && url.pathname === '/v1/threads') {
       return reply({ data: cloudThreads && url.searchParams.get('archived') === 'false'
@@ -153,6 +154,9 @@ module.exports = async function testOpenAI({ context, panel, watch, check, readD
   check('the visible version and exporter build match the ZIP manifest',
     manifest.appVersion === require('../../package.json').version && /^[a-f0-9]{12}$/.test(manifest.exporterBuild) &&
     await page.textContent('#exporterBuild') === 'v' + manifest.appVersion + ' · ' + manifest.exporterBuild);
+  const completion = await page.textContent('#status');
+  check('the ZIP summary identifies the running build and which part holds the root manifest',
+    completion.includes(manifest.exporterBuild) && completion.includes(manifest.parts.at(-1)));
   const saved = await history.file(manifest.saved[0].path).async('string');
   check('web history saves active and archived transcripts, a manifest and optional summaries',
     manifest.saved.length === 2 && manifest.saved.some((item) => item.path.startsWith('Archived/'))
@@ -229,11 +233,18 @@ module.exports = async function testOpenAI({ context, panel, watch, check, readD
     project.file('Projects/Work/manifest.json') && project.file('Projects/Work/instructions.md') &&
     project.file('Projects/Work/files/Brief.pdf') && project.file(/^Projects\/Work\/chats\/.+\.json$/).length === 1 &&
     !project.file('Library/Book.xlsx'));
-  const previous = { failures: [{ source: 'file', id: 'file-lib' }], saved: [
+  const previous = { appVersion: '0.1.2', exporterBuild: '0123456789ab', failures: [{ source: 'file', id: 'file-lib' }], saved: [
     { source: 'chatgpt', id: 'old', files: [{ fidelity: 'missing' }] }
   ] };
   await page.setInputFiles('#manifest', { name: 'manifest.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(previous)) });
   await page.waitForFunction(() => document.querySelectorAll('#rows input:checked').length === 2);
+  const selection = await page.textContent('#status');
+  check('previous and active exporter versions are shown before retry', selection.includes('v0.1.2 · 0123456789ab') &&
+    selection.includes(await page.textContent('#exporterBuild')));
+  await page.click('#retryFailures');
+  check('retry can isolate failures while excluding saved rows with missing attachments',
+    await page.locator('#rows input:checked').count() === 1 && (await page.locator('#rows li:has(input:checked)').textContent()).includes('Book.xlsx'));
+  await page.click('#retry');
   const recovered = await JSZip.loadAsync((await download('#save')).data);
   check('previous manifest selects only known incomplete entries', recovered.file('Library/Book.xlsx') &&
     JSON.parse(await recovered.file('manifest.json').async('string')).saved.length === 2);
@@ -253,7 +264,8 @@ module.exports = async function testOpenAI({ context, panel, watch, check, readD
   await page.click('#verifyLive');
   await page.waitForSelector('#liveResult:not([hidden])', { timeout: 6000 });
   const summary = JSON.parse((await download('#verifyReport')).data.toString());
-  check('counts identify the exporter build', summary.archive.exporterBuild === manifest.exporterBuild);
+  check('the archive label and report identify the exporter version and build', summary.archive.exporterBuild === manifest.exporterBuild &&
+    summary.archive.appVersion === manifest.appVersion && (await page.textContent('#verifyBuild')).includes(manifest.exporterBuild));
   check('a separate workspace comparison checks fresh original hashes and task IDs without exporting memory again',
     summary.comparison.matchedOriginals === 3 && summary.comparison.tasks === 1 && !summary.comparison.absentTasks &&
     calls.length > beforeVerify && calls.slice(beforeVerify).every(({ url, method }) =>
@@ -302,5 +314,10 @@ module.exports = async function testOpenAI({ context, panel, watch, check, readD
     await page.locator('#rows li').count() === 1 && (await page.textContent('#warnings')).includes('excluded') &&
     await page.evaluate(() => window.grants.at(-1).length === 2) &&
     calls.slice(beforeOptOut).every(({ url }) => url.origin !== cloudOrigin));
+  const beforeMismatch = calls.length;
+  await page.evaluate(() => { document.documentElement.dataset.version = '0.1.2'; });
+  await page.click('#load');
+  check('a mismatched exporter tab gives reload instructions before any web reads',
+    calls.length === beforeMismatch && (await page.textContent('#status')).includes('Reload DownloadMyThings'));
   await page.close();
 };

@@ -1,6 +1,6 @@
 {
   "name": "downloadmythings",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "private": true,
   "description": "Browser extension for exporting Claude projects, ChatGPT chats and Codex sessions. Free, local and open source.",
   "license": "MIT",

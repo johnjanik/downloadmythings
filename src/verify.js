@@ -48,6 +48,9 @@ function setupBackupVerification({ run, status, report, compare, initial }) {
   function render(result) {
     archive = result;
     const s = result.summary;
+    const build = openAIVerify.buildLabel(s);
+    $('verifyBuild').hidden = !build;
+    $('verifyBuild').textContent = build ? t('Backup created with {0}.', build) : '';
     $('verifyHeading').textContent = s.zip
       ? t('{0} of {1} listed originals verified', s.zip.verifiedOriginals, s.originals)
       : t('Manifest only · ZIP contents unchecked');
@@ -70,7 +73,8 @@ function setupBackupVerification({ run, status, report, compare, initial }) {
     if (s.failed) alerts.push(t('Failed items {0}.', s.failed));
     if (s.incomplete) alerts.push(t('Incomplete copies or text fallbacks {0}.', s.incomplete));
     if (s.patchOnly) alerts.push(t('Only patches were saved for {0} source files. See patchPaths in artifacts.json.', s.patchOnly));
-    if (s.legacyEdits) alerts.push(t('This older manifest counts {0} edits without complete source among the missing references.', s.legacyEdits));
+    if (s.legacyEdits) alerts.push(t('This older manifest counts {0} edits without complete source among the missing references. Other missing references {1}.',
+      s.legacyEdits, s.missingReferences - s.legacyEdits));
     for (const [reason, count] of Object.entries(s.errors)) alerts.push(count + ' × ' + reason + '.');
     $('verifyIssues').textContent = alerts.join(' ');
     $('verifyIssues').classList.toggle('alert', !!alerts.length);

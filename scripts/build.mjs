@@ -80,7 +80,9 @@ await mkdir(distDir, { recursive: true });
 for (const target of TARGETS) {
   const outDir = path.join(distDir, target);
   await cp(srcDir, outDir, { recursive: true });
-  await writeFile(path.join(outDir, 'openai.html'), page.replace('data-build=""', 'data-build="' + build + '"'));
+  await writeFile(path.join(outDir, 'openai.html'), page
+    .replace('data-build=""', 'data-build="' + build + '"')
+    .replace('data-version=""', 'data-version="' + version + '"'));
   await writeFile(
     path.join(outDir, 'manifest.json'),
     JSON.stringify(buildManifest(target, version), null, 2) + '\n'

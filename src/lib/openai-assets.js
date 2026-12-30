@@ -334,9 +334,17 @@ var openAIAssets = (function () {
       if (current && !turns.some((turn) => turn === current || (current.id && turn.id === current.id))) turns.push(current);
       for (const turn of turns) {
         if (options.includeCode) codexChanges(turn, files);
+        // A worklog can mirror a completed output item. Replaying the
+        // same edit twice would invalidate an otherwise complete file.
+        const changes = new Map();
         for (const item of [...array(turn.input_items), ...array(turn.output_items), ...array(turn.worklog?.messages)]) {
           if (openAITranscripts.hidden(item) || ['developer', 'system'].includes(item.role || item.author?.role)) continue;
           embeddedImages(item, files);
+          if (options.includeCode && item.type === 'fileChange' && item.status === 'completed' && text(item.id)) {
+            const prior = changes.get(item.id);
+            if (prior && JSON.stringify(prior) === JSON.stringify(item.changes)) continue;
+            changes.set(item.id, item.changes);
+          }
           if (options.includeCode) codexChanges(item, files);
           if (!item.type || ['message', 'userMessage', 'agentMessage'].includes(item.type)) {
             attachments(item, item.type === 'userMessage' ? 'user' : item.role, {});
